@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, narrateStream, respondStream } from '../api'
-import ThemeToggle from '../components/ThemeToggle'
+import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
+import { useStuck } from '../hooks/useStuck'
 import type { Material, MemoryEvent } from '../types'
 
 export default function Workbench() {
@@ -14,7 +15,19 @@ export default function Workbench() {
   const [busy, setBusy] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<number | null>(null)
+  const [editingNote, setEditingNote] = useState(false)
   const dialogueRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const { stuck, sentinel } = useStuck()
+
+  // 讲述输入框随内容长高：撑到 scrollHeight，上限由 CSS max-height 兜住。
+  // useLayoutEffect：在绘制前完成，避免增高时闪一帧旧高度。
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [input])
 
   const mid = Number(materialId)
   const material = materials.find((m) => m.id === mid)
@@ -35,6 +48,7 @@ export default function Workbench() {
     setStreaming('')
     setInput('')
     setSendError(null)
+    setEditingNote(false)
   }, [loadEvents])
 
   useEffect(() => {
@@ -120,6 +134,7 @@ export default function Workbench() {
   }
 
   async function saveNote(note: string) {
+    setEditingNote(false)
     if (!material || note === material.note) return
     await api.patch(`/api/materials/${mid}`, { note })
     setMaterials((ms) => ms.map((m) => (m.id === mid ? { ...m, note } : m)))
@@ -158,17 +173,43 @@ export default function Workbench() {
 
   return (
     <div>
-      <div className="topbar">
+      <div ref={sentinel} style={{ height: 1 }} aria-hidden />
+      <div className={`topbar${stuck ? ' stuck' : ''}`}>
         <Link to={`/projects/${projectId}`} className="back">‹ 时间轴</Link>
         <span className="spacer" />
         <span className="dim">{idx >= 0 ? `${idx + 1} / ${materials.length}` : ''}</span>
-        <button className="quiet" disabled={!prev} onClick={() => prev && nav(`/projects/${projectId}/materials/${prev.id}`)}>
-          ‹ 上一张
+        <button
+          className="icon"
+          title="上一张"
+          disabled={!prev}
+          onClick={() => prev && nav(`/projects/${projectId}/materials/${prev.id}`)}
+        >
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M11 4 6 9l5 5" />
+          </svg>
         </button>
-        <button className="quiet" disabled={!next} onClick={() => next && nav(`/projects/${projectId}/materials/${next.id}`)}>
-          下一张 ›
+        <button
+          className="icon"
+          title="下一张"
+          disabled={!next}
+          onClick={() => next && nav(`/projects/${projectId}/materials/${next.id}`)}
+        >
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m7 4 5 5-5 5" />
+          </svg>
         </button>
-        <ThemeToggle />
+        <MoreMenu title="这份材料的更多操作">
+          <button onClick={toggleSkip}>{material?.skipped ? '取消跳过' : '跳过这张'}</button>
+          {hasNarration && (
+            <button disabled={busy || !!streaming} title="对最近一次讲述重新生成回应" onClick={retryRespond}>
+              重新回应
+            </button>
+          )}
+          <div className="sep" />
+          <ThemeMenuItem />
+          <div className="sep" />
+          <button className="danger" title="删除这份材料及其讲述" onClick={removeMaterial}>删除材料…</button>
+        </MoreMenu>
       </div>
       <div className="workbench">
         <div>
@@ -179,12 +220,15 @@ export default function Workbench() {
               <div className="card serif">{material?.text_content || material?.filename}</div>
             )}
           </div>
-          <div className="row spread" style={{ marginTop: 8 }}>
+          <div className="row spread" style={{ marginTop: 'var(--sp-2)' }}>
             <span className="dim">
               {material?.taken_at?.replace('T', ' ').slice(0, 16) ?? ''}
               {material && !material.time_reliable && '（时间不可靠）'}
             </span>
-            <div className="row" style={{ gap: 4 }}>
+            <div className="row" style={{ gap: 'var(--sp-1)' }}>
+              {!editingNote && !material?.note && (
+                <button className="quiet" onClick={() => setEditingNote(true)}>＋ 备注</button>
+              )}
               <button
                 className={`star ${material?.important ? 'active' : ''}`}
                 title={material?.important ? '取消重要标记' : '标记为重要'}
@@ -192,18 +236,19 @@ export default function Workbench() {
               >
                 {material?.important ? '★' : '☆'}
               </button>
-              <button className="quiet" onClick={toggleSkip}>{material?.skipped ? '取消跳过' : '跳过'}</button>
-              <button className="quiet danger" title="删除这份材料及其讲述" onClick={removeMaterial}>删除</button>
             </div>
           </div>
-          <input
-            className="note-input"
-            style={{ marginTop: 6 }}
-            placeholder="一句话备注（可选）"
-            defaultValue={material?.note ?? ''}
-            key={`note-${mid}`}
-            onBlur={(e) => saveNote(e.target.value.trim())}
-          />
+          {(editingNote || !!material?.note) && (
+            <input
+              className="note-input"
+              style={{ marginTop: 'var(--sp-2)' }}
+              placeholder="一句话备注（可选）"
+              defaultValue={material?.note ?? ''}
+              key={`note-${mid}`}
+              autoFocus={editingNote}
+              onBlur={(e) => saveNote(e.target.value.trim())}
+            />
+          )}
           <div className="filmstrip">
             {materials.map((m) => (
               <div
@@ -223,10 +268,10 @@ export default function Workbench() {
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="stack-2">
           <div className="dialogue" ref={dialogueRef}>
             {events.length === 0 && !streaming && (
-              <p className="dim serif">
+              <p className="empty-prose">
                 对着这张照片说点什么——当时在哪里、为什么在那里、周围有谁、身体的感受、
                 心里闪过的念头。不用组织好语言，想到什么说什么。
               </p>
@@ -254,7 +299,7 @@ export default function Workbench() {
               <div className="msg error">
                 <div className="meta">回应中断</div>
                 {sendError}
-                <div style={{ marginTop: 8 }}>
+                <div style={{ marginTop: 'var(--sp-2)' }}>
                   <button onClick={retryRespond} disabled={busy}>
                     重试回应
                   </button>
@@ -262,15 +307,10 @@ export default function Workbench() {
               </div>
             )}
           </div>
-          {hasNarration && !busy && !streaming && !sendError && (
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button className="quiet" title="对最近一次讲述重新生成回应" onClick={retryRespond}>
-                ↻ 重新回应
-              </button>
-            </div>
-          )}
           <div className="composer">
             <textarea
+              ref={inputRef}
+              rows={1}
               placeholder="讲述（手机上可用输入法的语音转文字）"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -278,12 +318,12 @@ export default function Workbench() {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false)
               }}
             />
-            <div className="row">
-              <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)}>
-                {busy ? '回应中…' : <>发送<span className="kbd-hint">（Ctrl+Enter）</span></>}
-              </button>
-              <button disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
+            <div className="composer-actions">
+              <button className="quiet" disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
                 先记下
+              </button>
+              <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)} title="发送（Ctrl+Enter）">
+                {busy ? '回应中…' : '发送'}
               </button>
             </div>
           </div>

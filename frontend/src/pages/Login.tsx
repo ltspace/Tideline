@@ -24,7 +24,7 @@ export default function Login() {
       <div className="login-theme"><ThemeToggle /></div>
       <h1 className="wordmark">潮痕</h1>
       <hr className="tideline" />
-      <p className="dim">在记忆消失以前。</p>
+      <p className="tagline">在记忆消失以前。</p>
       <form onSubmit={submit}>
         <input
           type="password"
@@ -33,7 +33,7 @@ export default function Login() {
           onChange={(e) => setPassword(e.target.value)}
           autoFocus
         />
-        {error && <span style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</span>}
+        {error && <span style={{ color: 'var(--danger)', fontSize: 'var(--fs-footnote)' }}>{error}</span>}
         <button className="primary" type="submit">进入档案室</button>
       </form>
     </div>

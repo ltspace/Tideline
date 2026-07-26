@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
-import ThemeToggle from '../components/ThemeToggle'
+import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
+import { useStuck } from '../hooks/useStuck'
 import type { DigestEntry, Material, Project } from '../types'
 
 export default function ProjectView() {
@@ -16,6 +17,7 @@ export default function ProjectView() {
   const [addingText, setAddingText] = useState(false)
   const [textDraft, setTextDraft] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
+  const { stuck, sentinel } = useStuck()
 
   const reload = useCallback(() => {
     api.get<Project>(`/api/projects/${projectId}`).then(setProject).catch(() => {})
@@ -105,25 +107,31 @@ export default function ProjectView() {
 
   return (
     <div>
-      <div className="topbar">
+      <div ref={sentinel} style={{ height: 1 }} aria-hidden />
+      <div className={`topbar${stuck ? ' stuck' : ''}`}>
         <Link to="/" className="back">‹ 全部项目</Link>
         <span className="spacer" />
-        <ThemeToggle />
-        <div className="row wrap" style={{ gap: 8 }}>
+        <button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>
+          {uploading ? '上传中…' : '导入照片'}
+        </button>
+        <MoreMenu title="这个项目的更多操作">
+          <button onClick={() => setAddingText(!addingText)}>{addingText ? '收起添加文字' : '添加文字'}</button>
           <button onClick={toggleDigest}>{showDigest ? '收起纪要' : '项目纪要'}</button>
-          <a href={`/api/projects/${projectId}/export/markdown`}>
-            <button>导出 Markdown</button>
-          </a>
-          <button onClick={() => setAddingText(!addingText)}>{addingText ? '取消' : '添加文字'}</button>
-          <button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>
-            {uploading ? '上传中…' : '导入照片'}
+          <div className="sep" />
+          <button onClick={() => { window.location.href = `/api/projects/${projectId}/export/markdown` }}>
+            导出 Markdown
           </button>
-        </div>
+          <button title="从全部事件重放重建纪要（纠正错误累积时用）" onClick={rebuildDigest}>重建纪要</button>
+          <div className="sep" />
+          <ThemeMenuItem />
+          <div className="sep" />
+          <button className="danger" onClick={removeProject}>删除项目…</button>
+        </MoreMenu>
       </div>
       <h1>{project?.name ?? '…'}</h1>
 
       {addingText && (
-        <form onSubmit={addText} className="card" style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <form onSubmit={addText} className="card panel-in stack-2" style={{ marginBottom: 'var(--sp-3)' }}>
           <textarea
             placeholder="一段日记、聊天记录、当时随手记的话……任何能唤起记忆的文字"
             value={textDraft}
@@ -134,7 +142,7 @@ export default function ProjectView() {
         </form>
       )}
 
-      <div className="seg" style={{ margin: '10px 0' }}>
+      <div className="seg" style={{ margin: 'var(--sp-3) 0' }}>
         {([
           ['all', '全部', materials.length],
           ['unnarrated', '未讲述', materials.filter((m) => m.narration_count === 0 && !m.skipped).length],
@@ -155,32 +163,25 @@ export default function ProjectView() {
       />
 
       {showDigest && (
-        <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card panel-in" style={{ marginBottom: 'var(--sp-4)' }}>
           {digest.length === 0 && <p className="dim">纪要还是空的——去讲述几张照片吧。</p>}
           {digest.map((d) => (
-            <div key={d.id} className="row spread" style={{ margin: '6px 0', alignItems: 'flex-start' }}>
+            <div key={d.id} className="row spread" style={{ margin: 'var(--sp-2) 0', alignItems: 'flex-start' }}>
               <p className="digest-line">
                 <span className="cat">{d.category}</span>
                 {d.content}
               </p>
-              <span className="row" style={{ gap: 4, flexShrink: 0 }}>
+              <span className="row" style={{ gap: 'var(--sp-1)', flexShrink: 0 }}>
                 <button className="quiet" title="确认这条理解" onClick={() => sendFeedback(d, true)}>✓</button>
                 <button className="quiet" title="纠正这条理解" onClick={() => sendFeedback(d, false)}>✗</button>
               </span>
             </div>
           ))}
-          {digest.length > 0 && (
-            <div className="row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
-              <button className="quiet" title="从全部事件重放重建纪要（纠正错误累积时用）" onClick={rebuildDigest}>
-                重建纪要
-              </button>
-            </div>
-          )}
         </div>
       )}
 
       {groups.map(([date, ms]) => (
-        <section key={date} style={{ marginBottom: 20 }}>
+        <section key={date} style={{ marginBottom: 'var(--sp-5)' }}>
           <div className="date-eyebrow">{date}</div>
           <div className="grid">
             {ms.map((m) => (
@@ -202,12 +203,8 @@ export default function ProjectView() {
       ))}
 
       {materials.length === 0 && (
-        <p className="dim">还没有材料。把那段日子的照片全部导进来，按时间摊开。</p>
+        <p className="empty-prose">还没有材料。把那段日子的照片全部导进来，按时间摊开。</p>
       )}
-
-      <div className="row" style={{ marginTop: 40, justifyContent: 'flex-end' }}>
-        <button className="quiet danger" onClick={removeProject}>删除项目</button>
-      </div>
     </div>
   )
 }

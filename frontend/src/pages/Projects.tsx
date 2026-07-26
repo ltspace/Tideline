@@ -43,15 +43,15 @@ export default function Projects() {
       </div>
 
       {creating && (
-        <form onSubmit={create} className="card" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <form onSubmit={create} className="card panel-in stack-2" style={{ marginBottom: 'var(--sp-4)' }}>
           <input placeholder="项目名称（如：2026 五一・日本）" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
           <input placeholder="时间范围（可选）" value={timeRange} onChange={(e) => setTimeRange(e.target.value)} />
           <textarea placeholder="简短背景（可选）" value={background} onChange={(e) => setBackground(e.target.value)} />
-          <button className="primary" type="submit">创建</button>
+          <button className="primary" type="submit" style={{ alignSelf: 'flex-start' }}>创建</button>
         </form>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="stack">
         {projects.map((p) => (
           <Link key={p.id} to={`/projects/${p.id}`} className="card project-card" style={{ display: 'block' }}>
             <div className="row spread">
@@ -67,7 +67,7 @@ export default function Projects() {
           </Link>
         ))}
         {projects.length === 0 && !creating && (
-          <p className="dim">还没有项目。为一段不想失去的经历建一个吧。</p>
+          <p className="empty-prose">还没有项目。为一段不想失去的经历建一个吧。</p>
         )}
       </div>
     </div>
