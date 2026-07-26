@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>潮痕 Tideline</title>
+    <!-- 在 CSS 生效前定妆主题：避免深色用户看到浅色闪帧，
+         以及合成层（如自定义滚动条的对话区）缓存到错误主题的首帧背景 -->
+    <script>
+      document.documentElement.dataset.theme =
+        localStorage.getItem('tideline-theme') === 'dark' ? 'dark' : 'light'
+    </script>
   </head>
   <body>
     <div id="root"></div>

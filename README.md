@@ -19,6 +19,7 @@ AI 通过复述、分析、关联和适度追问，帮你找回正在消退的�
   <img src="https://img.shields.io/badge/React-TypeScript-3f5f5c?style=flat-square&logo=react&logoColor=fbfaf7" alt="React + TypeScript">
   <img src="https://img.shields.io/badge/SQLite-3f5f5c?style=flat-square&logo=sqlite&logoColor=fbfaf7" alt="SQLite">
   <img src="https://img.shields.io/badge/%E8%87%AA%E6%89%98%E7%AE%A1-NAS-54736f?style=flat-square" alt="自托管于 NAS">
+  <img src="https://img.shields.io/badge/License-AGPL--3.0-54736f?style=flat-square" alt="License: AGPL-3.0">
 </p>
 
 <p align="center">
@@ -52,6 +53,17 @@ Tideline 想把这种过程带到照片里。它更像一艘很小的打捞船�
 5. **档案沉淀** —— 讲述与确认都作为原始事件保存，最终生成带照片的 Markdown 档案，随时导出。
 
 照片在这里不是最终产物，而是记忆的触发器。
+
+## 一轮真实的讲述
+
+就是上面岚山的那个故事。左边是那张照片（拍摄时间来自 EXIF），右边是对着它随口说的几句话，和 AI 的回应——它认真看了照片：第 5 节车厢的候车牌、收拢的伞、看不到雨棚的站台，把讲述与画面之间的出入摆出来，但不替你下结论。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/assets/workbench-dark.png">
+    <img src="doc/assets/workbench-light.png" alt="回忆工作台：岚山站台的照片与一轮讲述、AI 回应" width="92%">
+  </picture>
+</p>
 
 ## 产品原则
 
@@ -154,7 +166,7 @@ docker compose up -d --build
 
 MVP 开发中，范围以 PRD 10.1 为准：创建项目、批量上传照片、按时间浏览、对照片讲述、AI 基于上下文回应、保存完整原始输入、生成带照片的 Markdown 档案并导出。
 
-单用户自用工具。License 未定。
+单用户自用工具。以 [AGPL-3.0](LICENSE) 发布——自部署、修改、分发都自由，但基于它提供网络服务时须同样开源；记忆应当由它的主人掌控，衍生品也一样。
 
 ---
 
