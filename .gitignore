@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# 注意：uv.lock 应提交，不要忽略
+
+# Node
+node_modules/
+dist/
+*.local
+
+# 数据与密钥
+backend/data/
+backend/.env
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# OMC 状态
+.omc/
+
+# Playwright MCP 截图/快照缓存
+.playwright-mcp/

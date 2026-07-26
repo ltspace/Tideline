@@ -1,0 +1,8 @@
+tunnel: <TUNNEL_ID>
+credentials-file: C:\Users\<USER>\.cloudflared\<TUNNEL_ID>.json
+# 部分网络环境的防火墙会掐 QUIC/UDP，必须走 http2；换了网络也别改回默认 QUIC，除非确认可用
+protocol: http2
+ingress:
+  - hostname: bridge.<你的域名>
+    service: http://localhost:18080
+  - service: http_status:404

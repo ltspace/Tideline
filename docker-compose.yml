@@ -1,0 +1,21 @@
+# 潮痕 Tideline —— NAS 部署（决策 3：NAS + Tailscale）
+# 用法：复制 .env.example 为 .env 填好密钥，然后 docker compose up -d --build
+services:
+  tideline:
+    build:
+      context: .
+      args:
+        # 国内网络环境用镜像源；海外部署可删
+        NPM_REGISTRY: https://registry.npmmirror.com
+        PYPI_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
+        # 容器内装 Claude Code CLI，配合 .env 的 CLAUDE_CODE_OAUTH_TOKEN 用订阅做推理
+        INSTALL_CLAUDE_CLI: "true"
+    container_name: tideline
+    restart: unless-stopped
+    ports:
+      # 只监听 Tailscale 网卡或局域网时，可改成 "100.x.x.x:8000:8000"
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      # NAS 上换成实际数据卷路径，例如 /share/Container/tideline/data
+      - ./backend/data:/srv/backend/data

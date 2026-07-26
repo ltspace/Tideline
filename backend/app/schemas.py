@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+
+class ProjectCreate(BaseModel):
+    name: str
+    time_range: str = ""
+    location: str = ""
+    kind: str = ""
+    background: str = ""
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = None
+    time_range: str | None = None
+    location: str | None = None
+    kind: str | None = None
+    background: str | None = None
+
+
+class ProjectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    time_range: str
+    location: str
+    kind: str
+    background: str
+    created_at: datetime
+    updated_at: datetime
+    material_count: int = 0
+    narrated_count: int = 0
+
+
+class MaterialOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    kind: str
+    filename: str
+    taken_at: datetime | None
+    tz_offset_minutes: int | None
+    time_reliable: bool
+    manual_order: float | None
+    important: bool
+    auxiliary: bool
+    skipped: bool
+    note: str
+    text_content: str
+    created_at: datetime
+    narration_count: int = 0
+
+
+class MaterialUpdate(BaseModel):
+    taken_at: datetime | None = None
+    manual_order: float | None = None
+    important: bool | None = None
+    auxiliary: bool | None = None
+    skipped: bool | None = None
+    note: str | None = None
+
+
+class NarrationIn(BaseModel):
+    content: str
+    # true = “先记下”，只入库不触发 AI 回应
+    note_only: bool = False
+
+
+class FeedbackIn(BaseModel):
+    """用户对某条纪要/AI 理解的确认或纠正。"""
+
+    digest_entry_id: int | None = None
+    confirm: bool
+    comment: str = ""
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    material_id: int | None
+    type: str
+    content: str
+    created_at: datetime
+
+
+class DigestEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    category: str
+    content: str
+    status: str
+    source_event_ids: list[int] = []
+    updated_at: datetime
+
+
+class LoginIn(BaseModel):
+    password: str

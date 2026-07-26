@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { api, narrateStream, respondStream } from '../api'
+import ThemeToggle from '../components/ThemeToggle'
+import type { Material, MemoryEvent } from '../types'
+
+export default function Workbench() {
+  const { projectId, materialId } = useParams()
+  const nav = useNavigate()
+  const [materials, setMaterials] = useState<Material[]>([])
+  const [events, setEvents] = useState<MemoryEvent[]>([])
+  const [input, setInput] = useState('')
+  const [streaming, setStreaming] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<number | null>(null)
+  const dialogueRef = useRef<HTMLDivElement>(null)
+
+  const mid = Number(materialId)
+  const material = materials.find((m) => m.id === mid)
+  const idx = useMemo(() => materials.findIndex((m) => m.id === mid), [materials, mid])
+  const prev = idx > 0 ? materials[idx - 1] : null
+  const next = idx >= 0 && idx < materials.length - 1 ? materials[idx + 1] : null
+
+  useEffect(() => {
+    api.get<Material[]>(`/api/projects/${projectId}/materials`).then(setMaterials).catch(() => {})
+  }, [projectId])
+
+  const loadEvents = useCallback(() => {
+    api.get<MemoryEvent[]>(`/api/materials/${mid}/events`).then(setEvents).catch(() => {})
+  }, [mid])
+
+  useEffect(() => {
+    loadEvents()
+    setStreaming('')
+    setInput('')
+    setSendError(null)
+  }, [loadEvents])
+
+  useEffect(() => {
+    dialogueRef.current?.scrollTo({ top: dialogueRef.current.scrollHeight })
+  }, [events, streaming, sendError])
+
+  // 桌面端方向键翻照片（输入框聚焦时不抢按键）
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement
+      if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'ArrowLeft' && prev) nav(`/projects/${projectId}/materials/${prev.id}`)
+      if (e.key === 'ArrowRight' && next) nav(`/projects/${projectId}/materials/${next.id}`)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [prev, next, projectId, nav])
+
+  const streamHandlers = {
+    onDelta: (delta: string) => setStreaming((s) => s + delta),
+    onDone: () => {
+      setStreaming('')
+      loadEvents()
+    },
+    onError: (msg: string) => {
+      // 已生成的部分后端会落库，loadEvents 能捡回来；错误横幅提供重试入口
+      setStreaming('')
+      loadEvents()
+      setSendError(msg)
+    },
+  }
+
+  async function send(noteOnly: boolean) {
+    const content = input.trim()
+    if (!content || busy) return
+    setBusy(true)
+    setSendError(null)
+    setInput('')
+    try {
+      if (noteOnly) {
+        // “先记下”：只入库，不触发回应（决策记录·回应节奏）
+        await api.post(`/api/materials/${mid}/narrate`, { content, note_only: true })
+        loadEvents()
+        return
+      }
+      setEvents((es) => [
+        ...es,
+        { id: -1, project_id: Number(projectId), material_id: mid, type: 'narration', content, created_at: '' },
+      ])
+      setStreaming('')
+      await narrateStream(mid, content, streamHandlers)
+    } catch (e) {
+      // narrateStream 内部不抛错（错误走 onError）；这里兜的是“先记下”的入库失败
+      setSendError(e instanceof Error ? e.message : String(e))
+      setInput(content) // 没入库，还原输入避免内容丢失
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function retryRespond() {
+    if (busy) return
+    setBusy(true)
+    setSendError(null)
+    setStreaming('')
+    try {
+      await respondStream(mid, streamHandlers)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleSkip() {
+    if (!material) return
+    await api.patch(`/api/materials/${mid}`, { skipped: !material.skipped })
+    setMaterials((ms) => ms.map((m) => (m.id === mid ? { ...m, skipped: !m.skipped } : m)))
+  }
+
+  async function toggleImportant() {
+    if (!material) return
+    await api.patch(`/api/materials/${mid}`, { important: !material.important })
+    setMaterials((ms) => ms.map((m) => (m.id === mid ? { ...m, important: !m.important } : m)))
+  }
+
+  async function saveNote(note: string) {
+    if (!material || note === material.note) return
+    await api.patch(`/api/materials/${mid}`, { note })
+    setMaterials((ms) => ms.map((m) => (m.id === mid ? { ...m, note } : m)))
+  }
+
+  async function removeMaterial() {
+    if (!material) return
+    const n = events.filter((e) => e.type !== 'ai_response').length
+    if (!window.confirm(n > 0 ? `删除这份材料？它有 ${n} 条讲述记录，会一并删除。` : '删除这份材料？')) return
+    await api.del(`/api/materials/${mid}`)
+    const go = next ?? prev
+    if (go) nav(`/projects/${projectId}/materials/${go.id}`, { replace: true })
+    else nav(`/projects/${projectId}`, { replace: true })
+    setMaterials((ms) => ms.filter((m) => m.id !== mid))
+  }
+
+  async function copyResponse(e: MemoryEvent) {
+    try {
+      await navigator.clipboard.writeText(e.content)
+      setCopiedId(e.id)
+      setTimeout(() => setCopiedId((c) => (c === e.id ? null : c)), 1500)
+    } catch {
+      /* 剪贴板不可用（非 https 等）时静默 */
+    }
+  }
+
+  const hasNarration = events.some((e) => e.type === 'narration')
+
+  const typeLabel: Record<string, string> = {
+    narration: '讲述',
+    note_only: '先记下',
+    ai_response: '回应',
+    user_confirm: '确认',
+    user_correction: '纠正',
+  }
+
+  return (
+    <div>
+      <div className="topbar">
+        <Link to={`/projects/${projectId}`} className="back">‹ 时间轴</Link>
+        <span className="spacer" />
+        <span className="dim">{idx >= 0 ? `${idx + 1} / ${materials.length}` : ''}</span>
+        <button className="quiet" disabled={!prev} onClick={() => prev && nav(`/projects/${projectId}/materials/${prev.id}`)}>
+          ‹ 上一张
+        </button>
+        <button className="quiet" disabled={!next} onClick={() => next && nav(`/projects/${projectId}/materials/${next.id}`)}>
+          下一张 ›
+        </button>
+        <ThemeToggle />
+      </div>
+      <div className="workbench">
+        <div>
+          <div className="photo-stage">
+            {material?.kind === 'photo' ? (
+              <img src={`/api/materials/${mid}/file`} alt={material.filename} />
+            ) : (
+              <div className="card serif">{material?.text_content || material?.filename}</div>
+            )}
+          </div>
+          <div className="row spread" style={{ marginTop: 8 }}>
+            <span className="dim">
+              {material?.taken_at?.replace('T', ' ').slice(0, 16) ?? ''}
+              {material && !material.time_reliable && '（时间不可靠）'}
+            </span>
+            <div className="row" style={{ gap: 4 }}>
+              <button
+                className={`star ${material?.important ? 'active' : ''}`}
+                title={material?.important ? '取消重要标记' : '标记为重要'}
+                onClick={toggleImportant}
+              >
+                {material?.important ? '★' : '☆'}
+              </button>
+              <button className="quiet" onClick={toggleSkip}>{material?.skipped ? '取消跳过' : '跳过'}</button>
+              <button className="quiet danger" title="删除这份材料及其讲述" onClick={removeMaterial}>删除</button>
+            </div>
+          </div>
+          <input
+            className="note-input"
+            style={{ marginTop: 6 }}
+            placeholder="一句话备注（可选）"
+            defaultValue={material?.note ?? ''}
+            key={`note-${mid}`}
+            onBlur={(e) => saveNote(e.target.value.trim())}
+          />
+          <div className="filmstrip">
+            {materials.map((m) => (
+              <div
+                key={m.id}
+                className={`cell ${m.id === mid ? 'current' : ''} ${m.narration_count > 0 ? 'narrated' : ''} ${m.skipped ? 'skipped' : ''}`}
+                title={m.filename}
+                ref={m.id === mid ? (el) => el?.scrollIntoView({ inline: 'center', block: 'nearest' }) : undefined}
+                onClick={() => nav(`/projects/${projectId}/materials/${m.id}`)}
+              >
+                {m.kind === 'photo' ? (
+                  <img src={`/api/materials/${m.id}/file?size=thumb`} loading="lazy" alt="" />
+                ) : (
+                  <div style={{ fontSize: 10, padding: 3, overflow: 'hidden' }}>{m.text_content.slice(0, 20) || 'txt'}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="dialogue" ref={dialogueRef}>
+            {events.length === 0 && !streaming && (
+              <p className="dim serif">
+                对着这张照片说点什么——当时在哪里、为什么在那里、周围有谁、身体的感受、
+                心里闪过的念头。不用组织好语言，想到什么说什么。
+              </p>
+            )}
+            {events.map((e, i) => (
+              <div key={e.id > 0 ? e.id : `tmp-${i}`} className={`msg ${e.type === 'ai_response' ? 'ai' : 'user'}`}>
+                <div className="meta">{typeLabel[e.type] ?? e.type}</div>
+                {e.content}
+                {e.type === 'ai_response' && e.id > 0 && (
+                  <button className="quiet copy" title="复制这条回应" onClick={() => copyResponse(e)}>
+                    {copiedId === e.id ? '已复制' : '复制'}
+                  </button>
+                )}
+              </div>
+            ))}
+            {streaming && (
+              <div className="msg ai">
+                <div className="meta">
+                  回应中<span className="pulse-dot" />
+                </div>
+                {streaming}
+              </div>
+            )}
+            {sendError && (
+              <div className="msg error">
+                <div className="meta">回应中断</div>
+                {sendError}
+                <div style={{ marginTop: 8 }}>
+                  <button onClick={retryRespond} disabled={busy}>
+                    重试回应
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {hasNarration && !busy && !streaming && !sendError && (
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="quiet" title="对最近一次讲述重新生成回应" onClick={retryRespond}>
+                ↻ 重新回应
+              </button>
+            </div>
+          )}
+          <div className="composer">
+            <textarea
+              placeholder="讲述（手机上可用输入法的语音转文字）"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false)
+              }}
+            />
+            <div className="row">
+              <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)}>
+                {busy ? '回应中…' : <>发送<span className="kbd-hint">（Ctrl+Enter）</span></>}
+              </button>
+              <button disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
+                先记下
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
