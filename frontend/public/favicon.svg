@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 潮痕图标「三道潮痕」：潮水一次次退去，在纸上留下深浅不一的痕；
+       最下面一道已经中断，金点是被打捞回来的记忆碎片。
+       配色同 index.css：纸白 #f6f4ef，青瓷 #3f5f5c→#8fb5b2，金 #a8862f，
+       描边为墨色 16%（对应变量 border），保证浅色环境下有边界。 -->
+  <defs>
+    <linearGradient id="mid" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3f5f5c"/>
+      <stop offset="1" stop-color="#8fb5b2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="#f6f4ef"/>
+  <rect x="6" y="6" width="500" height="500" rx="112" fill="none"
+        stroke="#2e2c27" stroke-opacity="0.16" stroke-width="12"/>
+  <path d="M84 168 C112 148,140 148,168 168 C196 188,224 188,252 168 C280 148,308 148,336 168 C364 188,392 188,420 168"
+        fill="none" stroke="#8fb5b2" stroke-width="30" stroke-linecap="round"/>
+  <path d="M84 256 C112 238,140 238,168 256 C196 274,224 274,252 256 C280 238,308 238,336 256 C364 274,392 274,420 256"
+        fill="none" stroke="url(#mid)" stroke-width="30" stroke-linecap="round"/>
+  <path d="M84 344 C112 328,140 328,168 344 C196 360,224 360,252 344"
+        fill="none" stroke="#3f5f5c" stroke-width="30" stroke-linecap="round"/>
+  <circle cx="330" cy="344" r="19" fill="#a8862f"/>
+</svg>
