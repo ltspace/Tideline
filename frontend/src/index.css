@@ -202,11 +202,18 @@ input:focus, textarea:focus { border-color: var(--accent-soft); outline: none; b
 textarea { resize: vertical; min-height: 90px; line-height: 1.8; }
 ::placeholder { color: var(--text-dim); opacity: 1; }
 
-/* ---- ··· 菜单：popover，桌面下拉 / 手机底部 sheet ---- */
-.menu {
+/* ---- ··· 菜单：body portal，桌面下拉 / 手机底部 sheet ---- */
+.menu-layer {
   position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.menu {
+  position: absolute;
   margin: 0;
-  inset: auto;
+  top: 52px;
+  right: calc(max(0px, 50vw - 540px) + var(--gutter));
   min-width: 232px;
   padding: var(--sp-1);
   border: 1px solid var(--border);
@@ -216,16 +223,11 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.8; }
   backdrop-filter: blur(28px) saturate(180%);
   box-shadow: var(--shadow-menu);
   color: var(--text);
-  opacity: 0;
-  transform: scale(0.96) translateY(-4px);
-  transition: opacity var(--dur-fast) var(--ease),
-              transform var(--dur-fast) var(--ease),
-              overlay var(--dur-fast) allow-discrete,
-              display var(--dur-fast) allow-discrete;
+  animation: menu-in var(--dur-fast) var(--ease);
 }
-.menu:popover-open { opacity: 1; transform: none; }
-@starting-style { .menu:popover-open { opacity: 0; transform: scale(0.96) translateY(-4px); } }
-.menu::backdrop { background: transparent; }
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+}
 
 .menu button {
   display: flex;
@@ -245,11 +247,6 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.8; }
 .menu button.danger { color: var(--danger); }
 .menu button .check { margin-left: auto; color: var(--text-dim); }
 .menu .sep { height: 1px; margin: var(--sp-1) var(--sp-2); background: var(--border); }
-
-@media (min-width: 900px) {
-  /* 桌面：锚定在顶栏右下（两个 ··· 都住在顶栏右端） */
-  .menu { top: 52px; right: calc(max(0px, 50vw - 540px) + var(--gutter)); }
-}
 
 /* ---- 对话框：取代浏览器原生 confirm/prompt（B1） ---- */
 .dialog {
@@ -553,12 +550,14 @@ form.new-frame:focus-within { border-color: var(--accent-soft); }
 .thumb .txt { padding: var(--sp-2); font-size: var(--fs-caption); color: var(--text-dim); font-family: var(--font-serif); }
 
 /* ---- 工作台 ---- */
-.workbench { display: grid; grid-template-columns: 1fr; gap: var(--sp-4); }
+.workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+.workbench > * { min-width: 0; }
 @media (min-width: 900px) {
-  .workbench { grid-template-columns: 5fr 4fr; align-items: start; }
+  .workbench { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); align-items: start; }
 }
 
 .photo-stage img {
+  display: block;
   width: 100%; max-height: 62vh; object-fit: contain;
   border-radius: var(--r-md);
   background: var(--surface-2);
@@ -738,19 +737,33 @@ form.new-frame:focus-within { border-color: var(--accent-soft); }
   .new-frame.empty { min-height: 128px; }
 
   /* 同一个菜单节点变成底部 sheet */
+  .menu-layer {
+    display: flex;
+    align-items: flex-end;
+    background: rgba(0, 0, 0, 0.3);
+  }
   .menu {
-    inset: auto 0 0 0;
+    position: relative;
+    top: auto;
+    right: auto;
     width: 100%;
     min-width: 0;
+    max-width: none;
+    max-height: calc(100vh - var(--sp-7));
+    max-height: calc(100dvh - var(--sp-7));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* 手机 sheet 用普通实底层，不触发 Chromium 的顶层磨砂合成路径。 */
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     border-inline: none;
     border-bottom: none;
     padding: var(--sp-2) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom));
-    transform: translateY(100%);
+    animation-name: sheet-in;
   }
-  .menu:popover-open { transform: none; }
-  @starting-style { .menu:popover-open { transform: translateY(100%); opacity: 1; } }
-  .menu::backdrop { background: rgba(0, 0, 0, 0.3); }
+  @keyframes sheet-in { from { transform: translateY(12px); opacity: 0; } }
   .menu button { min-height: 50px; font-size: var(--fs-body); }
 }
 

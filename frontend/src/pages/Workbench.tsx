@@ -7,6 +7,43 @@ import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
 import { useStuck } from '../hooks/useStuck'
 import type { Material, MemoryEvent } from '../types'
 
+/** 横向胶片条必须自己控制图片加载。
+ *  Android Chromium 会忽略横向滚动容器里 loading=lazy 的可见边界，
+ *  133 张材料会一次解码几十张缩略图，挤掉主图的合成层。 */
+function FilmstripImage({ materialId }: { materialId: number }) {
+  const ref = useRef<HTMLImageElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const image = ref.current
+    const root = image?.closest('.filmstrip')
+    if (!image || !root || !('IntersectionObserver' in window)) {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { root, rootMargin: '0px 108px' },
+    )
+    observer.observe(image)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <img
+      ref={ref}
+      src={visible ? `/api/materials/${materialId}/file?size=thumb` : undefined}
+      alt=""
+      decoding="async"
+    />
+  )
+}
+
 export default function Workbench() {
   const { projectId, materialId } = useParams()
   const nav = useNavigate()
@@ -220,7 +257,11 @@ export default function Workbench() {
         <div>
           <div className="photo-stage">
             {material?.kind === 'photo' ? (
-              <img src={`/api/materials/${mid}/file`} alt={material.filename} />
+              <img
+                src={`/api/materials/${mid}/file?size=cover`}
+                alt={material.filename}
+                fetchPriority="high"
+              />
             ) : (
               <div className="card serif">{material?.text_content || material?.filename}</div>
             )}
@@ -264,7 +305,7 @@ export default function Workbench() {
                 onClick={() => nav(`/projects/${projectId}/materials/${m.id}`)}
               >
                 {m.kind === 'photo' ? (
-                  <img src={`/api/materials/${m.id}/file?size=thumb`} loading="lazy" alt="" />
+                  <FilmstripImage materialId={m.id} />
                 ) : (
                   <div style={{ fontSize: 10, padding: 3, overflow: 'hidden' }}>{m.text_content.slice(0, 20) || 'txt'}</div>
                 )}
@@ -276,10 +317,7 @@ export default function Workbench() {
         <div className="stack-2">
           <div className="dialogue" ref={dialogueRef}>
             {events.length === 0 && !streaming && (
-              <p className="empty-prose">
-                对着这张照片，说说当时的事——在哪里、和谁、发生了什么。
-                想到什么说什么，不用组织语言。
-              </p>
+              <p className="empty-prose">还没有讲述。</p>
             )}
             {events.map((e, i) => (
               <div key={e.id > 0 ? e.id : `tmp-${i}`} className={`msg ${e.type === 'ai_response' ? 'ai' : 'user'}`}>
