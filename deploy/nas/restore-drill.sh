@@ -16,6 +16,6 @@ db = sqlite3.connect('/rt/db-snapshot.sqlite')
 print('integrity:', db.execute('PRAGMA integrity_check').fetchone()[0])
 for t in ('projects','materials','events'):
     print(t, db.execute(f'select count(*) from {t}').fetchone()[0])"
-echo "--- 媒体文件数 ---"
-echo "恢复出: $(find "$DBDIR/media" -type f | wc -l)  当前线上: $(find /share/CACHEDEV1_DATA/tideline/backend/data/media -type f | wc -l)"
+echo "--- 缩略图文件数（原图不上云，见 backup.sh 分级说明） ---"
+echo "恢复出: $(find "$DBDIR/thumbs" -type f 2>/dev/null | wc -l)  当前线上: $(find /share/CACHEDEV1_DATA/tideline/backend/data/thumbs -type f 2>/dev/null | wc -l)"
 echo "演练目录 $TARGET 确认无误后可删除"
