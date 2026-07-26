@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import DigestEntry, Event, EventType, Material, Project
+from ..models import DigestEntry, Event, EventType, Material, MaterialKind, Project
 from ..schemas import DigestEntryOut, ProjectCreate, ProjectOut, ProjectUpdate
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -22,6 +22,22 @@ def _with_counts(db: Session, p: Project) -> ProjectOut:
     out = ProjectOut.model_validate(p)
     out.material_count = material_count or 0
     out.narrated_count = narrated_count or 0
+    # 封面口味：先用加星的照片（用户手动标的"我在乎"），没有再退回时间线第一张
+    out.cover_material_id = db.scalar(
+        select(Material.id)
+        .where(Material.project_id == p.id, Material.kind == MaterialKind.PHOTO)
+        .order_by(
+            Material.important.desc(),
+            Material.taken_at.asc().nulls_last(),
+            Material.id.asc(),
+        )
+        .limit(1)
+    )
+    out.last_narrated_at = db.scalar(
+        select(func.max(Event.created_at)).where(
+            Event.project_id == p.id, Event.type == EventType.NARRATION
+        )
+    )
     return out
 
 

@@ -142,6 +142,21 @@ class ClaudeCodeProvider:
             raise RuntimeError("claude CLI not found in PATH")
         self._cmd = ["cmd", "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]
 
+    @staticmethod
+    def _clean_env() -> dict[str, str]:
+        """剥掉 Claude Code 会话注入的环境变量再喂给子进程 CLI。
+
+        若本服务恰好是从一个 Claude Code 会话里启动的（开发/演练场景），
+        子进程 claude 会把自己当嵌套会话，带工具调用（Read 照片）的推理会挂死
+        （实测 180s 零输出；剥掉后 14s 正常）。生产的开机脚本环境本来就没有这些变量。
+        """
+        import os
+
+        return {
+            k: v for k, v in os.environ.items()
+            if k != "CLAUDECODE" and not k.startswith("CLAUDE_")
+        }
+
     def _run(
         self, system_prompt: str, prompt: str, model: str,
         stream: bool, allow_read: bool,
@@ -174,6 +189,7 @@ class ClaudeCodeProvider:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=self._clean_env(),
             )
             assert proc.stdin and proc.stdout
             proc.stdin.write(prompt)
@@ -241,6 +257,134 @@ class ClaudeCodeProvider:
         raw = "".join(
             self._run(DIGEST_SYSTEM_PROMPT, user_text, settings.cli_digest_model,
                       stream=False, allow_read=False)
+        )
+        return _parse_digest_delta(raw)
+
+
+class CodexCliProvider:
+    """通过本机 OpenAI Codex CLI（codex exec 无头模式）推理，走 ChatGPT 订阅额度。
+
+    作为桥接主机上与 claude CLI 平级的第二引擎（备用/对照通道）。与 claude 的差异：
+    - 图片用 `-i 文件路径` 直接附在首条消息（无需模型自己 Read）；
+    - `--json` 事件流只有整段完成的 item.completed，没有增量 delta——
+      回应是一次性到达的，用户侧无打字机效果，链路保活靠上层 SSE 心跳；
+    - 系统提示词经 `model_instructions_file` 配置键整体替换内置指令
+      （官方 config reference 提供的路径型选项，效果实测验证过）。
+    """
+
+    def __init__(self) -> None:
+        import shutil
+
+        exe = shutil.which("codex")
+        if exe is None:
+            raise RuntimeError("codex CLI not found in PATH")
+        self._cmd = ["cmd", "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]
+
+    def _run(
+        self, system_prompt: str, prompt: str, model: str, effort: str,
+        image: Path | None = None,
+    ) -> str:
+        import subprocess
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".md", prefix="tideline-codex-sys-", encoding="utf-8", delete=False
+        ) as f:
+            f.write(system_prompt)
+            sys_file = Path(f.name)
+        args = self._cmd + [
+            "exec",
+            # 纯推理隔离：不加载用户 config.toml（MCP server/插件），不进 git 仓库，
+            # 只读沙箱，不落会话文件；-C 指到临时目录避免吸入任何项目上下文
+            "--ignore-user-config",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "-s", "read-only",
+            "-C", tempfile.gettempdir(),
+            "--json",
+            "-m", model,
+            "-c", f"model_reasoning_effort={effort}",
+            # 系统提示词整体替换内置指令；正斜杠路径不是合法 TOML，按 -c 的
+            # 回退规则以原样字符串生效（反斜杠会被当 TOML 转义符，不能用）
+            "-c", f"model_instructions_file={sys_file.as_posix()}",
+        ]
+        if image is not None:
+            args += ["-i", str(image)]
+        try:
+            # prompt 走 stdin：Windows 命令行长度上限 8191 字符，上下文很容易超
+            proc = subprocess.run(
+                args,
+                input=prompt,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=settings.ai_stall_timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"codex exec 超时（>{settings.ai_stall_timeout_seconds}s）"
+            ) from exc
+        finally:
+            sys_file.unlink(missing_ok=True)
+
+        texts: list[str] = []
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("type") == "item.completed":
+                item = obj.get("item", {})
+                if item.get("type") == "agent_message":
+                    texts.append(item.get("text", ""))
+            elif obj.get("type") in ("turn.failed", "error"):
+                detail = obj.get("error") or obj.get("message") or json.dumps(obj)
+                raise RuntimeError(f"codex exec 失败：{detail}")
+        if not texts:
+            tail = (proc.stderr or "").strip().splitlines()[-3:]
+            raise RuntimeError(
+                "codex exec 无输出" + (f"（exit {proc.returncode}）：" + " / ".join(tail) if tail else "")
+            )
+        return "\n\n".join(texts)
+
+    def stream_response(self, ctx: ResponseContext) -> Iterator[str]:
+        from .images import downsample_to_temp
+
+        temp_img: Path | None = None
+        parts = [_build_context_text(ctx)]
+        if ctx.current_photo is not None and ctx.current_photo.exists():
+            temp_img = downsample_to_temp(ctx.current_photo, settings.vision_max_px)
+            parts.insert(0, "随消息附有当前材料的照片，请先看照片再回应。")
+        if ctx.recent_dialogue:
+            lines = [
+                ("用户" if role == "user" else "你此前的回应") + f"：{text}"
+                for role, text in ctx.recent_dialogue
+            ]
+            parts.append("## 此前对话\n" + "\n\n".join(lines))
+        parts.append(f"## 用户本轮讲述\n{ctx.latest_input}")
+        try:
+            yield self._run(
+                RESPONSE_SYSTEM_PROMPT,
+                "\n\n".join(parts),
+                settings.codex_response_model,
+                settings.codex_response_effort,
+                image=temp_img,
+            )
+        finally:
+            if temp_img is not None:
+                temp_img.unlink(missing_ok=True)
+
+    def extract_digest(
+        self, project_name: str, new_events: list[dict], existing_entries: list[dict]
+    ) -> DigestDelta:
+        user_text = _build_digest_user_text(project_name, new_events, existing_entries)
+        raw = self._run(
+            DIGEST_SYSTEM_PROMPT, user_text,
+            settings.codex_digest_model, settings.codex_digest_effort,
         )
         return _parse_digest_delta(raw)
 

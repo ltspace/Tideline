@@ -11,7 +11,9 @@ from typing import Iterator
 from .ai import DigestDelta, ResponseContext
 from ..config import settings
 
-PROTOCOL_VERSION = 1
+# v2：payload 可带可选 engine 字段（claude|codex）选择桥接主机上的 CLI 引擎；
+# /health 带有效 token 时返回引擎详情。均为增量变更，v1 服务端会忽略 engine（静默走默认引擎）
+PROTOCOL_VERSION = 2
 TOKEN_HEADER = "X-Bridge-Token"
 
 
@@ -61,10 +63,19 @@ class BridgeProvider:
         self._base = settings.bridge_url.rstrip("/")
         self._headers = {TOKEN_HEADER: settings.bridge_token}
 
+    @staticmethod
+    def _engine() -> str:
+        """当前引擎选择：应用内热切换（AppSetting），空 = 跟随桥接主机默认。"""
+        from .appsettings import KEY_BRIDGE_ENGINE, get_app_setting
+
+        return get_app_setting(KEY_BRIDGE_ENGINE, "")
+
     def stream_response(self, ctx: ResponseContext) -> Iterator[str]:
         import httpx
 
         payload = context_to_payload(ctx, settings.vision_max_px)
+        if self._engine():
+            payload["engine"] = self._engine()
         with httpx.Client(timeout=httpx.Timeout(300, connect=30)) as client:
             with client.stream(
                 "POST", f"{self._base}/respond", json=payload, headers=self._headers
@@ -84,13 +95,16 @@ class BridgeProvider:
     ) -> DigestDelta:
         import httpx
 
+        body = {
+            "project_name": project_name,
+            "new_events": new_events,
+            "existing_entries": existing_entries,
+        }
+        if self._engine():
+            body["engine"] = self._engine()
         r = httpx.post(
             f"{self._base}/digest",
-            json={
-                "project_name": project_name,
-                "new_events": new_events,
-                "existing_entries": existing_entries,
-            },
+            json=body,
             headers=self._headers,
             timeout=300,
         )
@@ -100,3 +114,42 @@ class BridgeProvider:
             new_entries=data.get("new_entries", []),
             retract_ids=data.get("retract_ids", []),
         )
+
+
+def fetch_bridge_status() -> dict:
+    """探测桥接链路：/health 带 token（换取引擎详情），量往返延迟。
+
+    返回 {reachable, latency_ms?, protocol?, default_engine?, engines?, error?}，
+    给状态控制台（/api/system/status）用；bridge 未配置时 configured=False。
+    """
+    if not settings.bridge_url:
+        return {"configured": False, "reachable": False}
+    import time
+
+    import httpx
+
+    base = settings.bridge_url.rstrip("/")
+    started = time.monotonic()
+    try:
+        r = httpx.get(
+            f"{base}/health",
+            headers={TOKEN_HEADER: settings.bridge_token},
+            timeout=httpx.Timeout(20, connect=10),
+        )
+        r.raise_for_status()
+        data = r.json()
+    except Exception as exc:  # noqa: BLE001 —— 状态页要的就是把错误摆出来
+        return {
+            "configured": True,
+            "reachable": False,
+            "error": str(exc),
+            "latency_ms": round((time.monotonic() - started) * 1000),
+        }
+    return {
+        "configured": True,
+        "reachable": bool(data.get("ok")),
+        "latency_ms": round((time.monotonic() - started) * 1000),
+        "protocol": data.get("protocol"),
+        "default_engine": data.get("default_engine"),
+        "engines": data.get("engines"),
+    }

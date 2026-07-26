@@ -1,0 +1,13 @@
+{
+  "name": "潮痕 Tideline",
+  "short_name": "潮痕",
+  "description": "照片驱动的个人记忆理解与重建工具",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#f6f4ef",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

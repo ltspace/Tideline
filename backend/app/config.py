@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     # 想用最强可设 TIDELINE_CLI_RESPONSE_MODEL=fable（注意高级模型额度消耗更快）
     cli_response_model: str = "opus"
     cli_digest_model: str = "haiku"
+    # 桥接主机的默认 CLI 引擎（claude | codex），NAS 端未随请求指定时生效
+    bridge_cli: str = "claude"
+    # codex CLI（ChatGPT 订阅）模式的模型与推理力度（模型名以 codex 登录账号实际可用为准）
+    codex_response_model: str = "gpt-5.6-sol"
+    codex_digest_model: str = "gpt-5.4-mini"
+    codex_response_effort: str = "medium"
+    codex_digest_effort: str = "low"
     # 发给视觉模型前图片长边降采样上限（决策 11）
     vision_max_px: int = 1024
     # 回应时注入的邻近材料数量（前后各 N 条）

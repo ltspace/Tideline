@@ -34,6 +34,8 @@ class ProjectOut(BaseModel):
     updated_at: datetime
     material_count: int = 0
     narrated_count: int = 0
+    cover_material_id: int | None = None  # 首页封面：加星照片优先，否则时间线第一张
+    last_narrated_at: datetime | None = None  # 最近一次讲述时间（首页题记用）
 
 
 class MaterialOut(BaseModel):
@@ -104,3 +106,9 @@ class DigestEntryOut(BaseModel):
 
 class LoginIn(BaseModel):
     password: str
+
+
+class EngineIn(BaseModel):
+    """桥接引擎热切换（claude | codex；空 = 跟随桥接主机默认）。"""
+
+    engine: str = ""

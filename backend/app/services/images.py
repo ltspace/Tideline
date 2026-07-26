@@ -15,14 +15,23 @@ except ImportError:
     pass
 
 THUMB_MAX_PX = 480
+COVER_MAX_PX = 1024  # 首页陈列板封面：360px CSS 宽 × 2x Retina 有余量
 
 
-def make_thumbnail(src: Path, dst: Path) -> None:
+def _make_derivative(src: Path, dst: Path, max_px: int, quality: int) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
         im = ImageOps.exif_transpose(im)
-        im.thumbnail((THUMB_MAX_PX, THUMB_MAX_PX))
-        im.convert("RGB").save(dst, "JPEG", quality=82)
+        im.thumbnail((max_px, max_px))
+        im.convert("RGB").save(dst, "JPEG", quality=quality)
+
+
+def make_thumbnail(src: Path, dst: Path) -> None:
+    _make_derivative(src, dst, THUMB_MAX_PX, 82)
+
+
+def make_cover(src: Path, dst: Path) -> None:
+    _make_derivative(src, dst, COVER_MAX_PX, 80)
 
 
 def encode_for_vision(src: Path, max_px: int) -> tuple[str, str]:

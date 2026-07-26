@@ -149,7 +149,7 @@ docker compose up -d --build
 |---|---|
 | `api` | 直连 Anthropic API（`TIDELINE_ANTHROPIC_API_KEY`） |
 | `claude_cli` | 本机/容器内 Claude Code CLI，走订阅额度 |
-| `bridge` | 部署机无法直连 Anthropic 时，经 HTTPS 隧道把推理转发给远端桥接主机（同仓库的 `app/bridge_server.py` 入口点；协议定义在 `app/services/bridge.py`，部署见 [deploy/bridge-host/](deploy/bridge-host/)，决策依据见决策记录第 14 条） |
+| `bridge` | 部署机无法直连模型厂商时，经 HTTPS 隧道把推理转发给远端桥接主机（同仓库的 `app/bridge_server.py` 入口点；协议定义在 `app/services/bridge.py`，部署见 [deploy/bridge-host/](deploy/bridge-host/)，决策依据见决策记录第 14/15 条）。桥接主机支持双引擎——claude（Claude 订阅，主通道）与 codex（ChatGPT 订阅，备用/对照），应用内「服务状态」页可查看各链路状态并热切换 |
 | `echo` | 无任何凭证时的本地开发占位回应 |
 | `auto`（默认） | 有 API key 走 api；本机有 CLI 走 claude_cli；否则 echo |
 
@@ -160,7 +160,7 @@ docker compose up -d --build
 | [在记忆消失以前](doc/在记忆消失以前.pdf) | 随笔，项目的情感起点 |
 | [照片驱动的个人记忆理解与重建工具](doc/照片驱动的个人记忆理解与重建工具.pdf) | 理念文档 |
 | [产品需求文档（PRD）](doc/个人记忆理解与重建工具.pdf) | 完整需求与 MVP 范围（10.1） |
-| [决策记录](doc/决策记录.md) | 已确定的 14 条技术与产品决策（含理由与修订） |
+| [决策记录](doc/决策记录.md) | 已确定的 15 条技术与产品决策（含理由与修订） |
 
 ## 状态与许可
 

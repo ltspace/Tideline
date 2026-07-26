@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, narrateStream, respondStream } from '../api'
+import { confirmDialog } from '../components/Dialog'
+import { ChevronLeft, ChevronRight, Star } from '../components/icons'
 import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
 import { useStuck } from '../hooks/useStuck'
 import type { Material, MemoryEvent } from '../types'
@@ -143,7 +145,13 @@ export default function Workbench() {
   async function removeMaterial() {
     if (!material) return
     const n = events.filter((e) => e.type !== 'ai_response').length
-    if (!window.confirm(n > 0 ? `删除这份材料？它有 ${n} 条讲述记录，会一并删除。` : '删除这份材料？')) return
+    const ok = await confirmDialog({
+      title: '删除这份材料？',
+      body: n > 0 ? `它有 ${n} 条讲述记录，会一并删除，无法恢复。` : '删除后无法恢复。',
+      confirmLabel: '删除',
+      danger: true,
+    })
+    if (!ok) return
     await api.del(`/api/materials/${mid}`)
     const go = next ?? prev
     if (go) nav(`/projects/${projectId}/materials/${go.id}`, { replace: true })
@@ -184,9 +192,7 @@ export default function Workbench() {
           disabled={!prev}
           onClick={() => prev && nav(`/projects/${projectId}/materials/${prev.id}`)}
         >
-          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M11 4 6 9l5 5" />
-          </svg>
+          <ChevronLeft />
         </button>
         <button
           className="icon"
@@ -194,9 +200,7 @@ export default function Workbench() {
           disabled={!next}
           onClick={() => next && nav(`/projects/${projectId}/materials/${next.id}`)}
         >
-          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m7 4 5 5-5 5" />
-          </svg>
+          <ChevronRight />
         </button>
         <MoreMenu title="这份材料的更多操作">
           <button onClick={toggleSkip}>{material?.skipped ? '取消跳过' : '跳过这张'}</button>
@@ -207,6 +211,7 @@ export default function Workbench() {
           )}
           <div className="sep" />
           <ThemeMenuItem />
+          <button onClick={() => nav('/console')}>服务状态</button>
           <div className="sep" />
           <button className="danger" title="删除这份材料及其讲述" onClick={removeMaterial}>删除材料…</button>
         </MoreMenu>
@@ -230,11 +235,11 @@ export default function Workbench() {
                 <button className="quiet" onClick={() => setEditingNote(true)}>＋ 备注</button>
               )}
               <button
-                className={`star ${material?.important ? 'active' : ''}`}
+                className={`icon star ${material?.important ? 'active' : ''}`}
                 title={material?.important ? '取消重要标记' : '标记为重要'}
                 onClick={toggleImportant}
               >
-                {material?.important ? '★' : '☆'}
+                <Star filled={!!material?.important} />
               </button>
             </div>
           </div>
@@ -272,8 +277,8 @@ export default function Workbench() {
           <div className="dialogue" ref={dialogueRef}>
             {events.length === 0 && !streaming && (
               <p className="empty-prose">
-                对着这张照片说点什么——当时在哪里、为什么在那里、周围有谁、身体的感受、
-                心里闪过的念头。不用组织好语言，想到什么说什么。
+                对着这张照片，说说当时的事——在哪里、和谁、发生了什么。
+                想到什么说什么，不用组织语言。
               </p>
             )}
             {events.map((e, i) => (
@@ -307,24 +312,26 @@ export default function Workbench() {
               </div>
             )}
           </div>
-          <div className="composer">
-            <textarea
-              ref={inputRef}
-              rows={1}
-              placeholder="讲述（手机上可用输入法的语音转文字）"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false)
-              }}
-            />
-            <div className="composer-actions">
-              <button className="quiet" disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
-                先记下
-              </button>
-              <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)} title="发送（Ctrl+Enter）">
-                {busy ? '回应中…' : '发送'}
-              </button>
+          <div className="composer-dock">
+            <div className="composer">
+              <textarea
+                ref={inputRef}
+                rows={1}
+                placeholder="讲述（手机上可用输入法的语音转文字）"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(false)
+                }}
+              />
+              <div className="composer-actions">
+                <button className="quiet" disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
+                  先记下
+                </button>
+                <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)} title="发送（Ctrl+Enter）">
+                  {busy ? '回应中…' : '发送'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

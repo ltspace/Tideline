@@ -6,11 +6,11 @@
 NAS 容器（TIDELINE_AI_PROVIDER=bridge）
   --HTTPS-->  https://bridge.<你的域名>   (Cloudflare 命名隧道)
   -->  本机 bridge_server (127.0.0.1:18080)
-  -->  claude CLI（订阅额度）
-  -->  Anthropic
+  -->  claude CLI（Claude 订阅）或 codex CLI（ChatGPT 订阅），按请求选择
+  -->  Anthropic / OpenAI
 ```
 
-NAS 上的潮痕后端把上下文 POST 给这台机器，这台机器用本机装好的 Claude Code CLI 生成回应，再流回给 NAS。消息真正是从这台机器发往 Anthropic 的——所以只要这台机器能连上 Anthropic（不管是直连还是这台机器自己的网络方案），NAS 就不需要能连上。
+NAS 上的潮痕后端把上下文 POST 给这台机器，这台机器用本机装好的 CLI 生成回应，再流回给 NAS。消息真正是从这台机器发往模型厂商的——所以只要这台机器能连上厂商（不管是直连还是这台机器自己的网络方案），NAS 就不需要能连上。
 
 协议只在一处定义：[`backend/app/services/bridge.py`](../../backend/app/services/bridge.py)（payload 编解码 + 客户端 Provider）；服务端实现在 [`backend/app/bridge_server.py`](../../backend/app/bridge_server.py)。两端共用同一份协议定义，避免两处各自维护出现不一致。
 
@@ -36,6 +36,19 @@ NAS 上的潮痕后端把上下文 POST 给这台机器，这台机器用本机�
    .\install-bridge-host.ps1 -Token <桥接鉴权密钥>
    ```
    详细参数见脚本内 `Get-Help .\install-bridge-host.ps1 -Full`。
+
+## 双引擎（claude / codex）
+
+bridge_server 支持两个 CLI 引擎，按请求的 `engine` 字段选择（协议 v2）：
+
+- **claude**（主通道）：Claude Code CLI，Claude 订阅。回应 opus / 纪要 haiku，流式增量输出。
+- **codex**（备用/对照）：OpenAI Codex CLI（`npm i -g @openai/codex`，跑一次 `codex login` 走浏览器 OAuth 登录 ChatGPT 账号）。回应 gpt-5.6-sol / 纪要 gpt-5.4-mini（`TIDELINE_CODEX_*` 可改）。`codex exec --json` 没有增量 delta，回应整段一次性到达，链路保活靠 SSE 心跳。
+
+切换在应用内完成：首页底部「服务状态」页列出两个引擎的可用状态（CLI 版本、登录态），点「启用」即时切换，逐请求生效，无需重启任何进程。`TIDELINE_BRIDGE_CLI`（或安装脚本 `-Cli` 参数）只决定未指定时的缺省引擎。
+
+codex 引擎的推理隔离：以 `--ignore-user-config --ephemeral -s read-only` 运行，不加载本机 `~/.codex/config.toml` 里的 MCP server/插件，不落会话文件；系统提示词经 `model_instructions_file` 整体替换内置指令。
+
+带工具调用的 claude 推理若从 Claude Code 会话里启动会挂死（子进程把自己当嵌套会话），provider 已在 spawn 前剥掉 `CLAUDE*` 环境变量兜底；开机脚本环境本来就干净，此坑只影响手动演练。
 
 ## 已知取舍与坑
 

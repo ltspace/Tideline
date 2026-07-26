@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from . import auth
 from .config import settings
 from .db import Base, engine
-from .routers import export, materials, memory, projects
+from .routers import export, materials, memory, projects, system
 
 
 @asynccontextmanager
@@ -35,6 +35,7 @@ app.include_router(projects.router, dependencies=protected)
 app.include_router(materials.router, dependencies=protected)
 app.include_router(memory.router, dependencies=protected)
 app.include_router(export.router, dependencies=protected)
+app.include_router(system.router, dependencies=protected)
 
 
 @app.get("/api/health")

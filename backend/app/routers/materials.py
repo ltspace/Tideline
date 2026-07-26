@@ -12,7 +12,7 @@ from ..models import Event, EventType, Material, MaterialKind, Project
 from ..schemas import MaterialOut, MaterialUpdate
 from ..services.context import sorted_materials
 from ..services.exif import extract_taken_time
-from ..services.images import make_thumbnail
+from ..services.images import make_cover, make_thumbnail
 
 router = APIRouter(prefix="/api", tags=["materials"])
 
@@ -114,7 +114,11 @@ def delete_material(material_id: int, db: Session = Depends(get_db)):
     m = db.get(Material, material_id)
     if m is None:
         raise HTTPException(404)
-    for base, rel in ((settings.media_dir, m.file_path), (settings.thumb_dir, m.thumb_path)):
+    for base, rel in (
+        (settings.media_dir, m.file_path),
+        (settings.thumb_dir, m.thumb_path),
+        (settings.thumb_dir / "_cover", m.thumb_path),
+    ):
         if rel:
             try:
                 (base / rel).unlink(missing_ok=True)
@@ -133,6 +137,14 @@ def get_file(material_id: int, size: str = "full", db: Session = Depends(get_db)
         raise HTTPException(404)
     if size == "thumb" and m.thumb_path:
         path = settings.thumb_dir / m.thumb_path
+    elif size == "cover" and m.thumb_path and m.file_path:
+        # 封面档（1024px）按需生成并缓存在 thumbs/_cover/ 下
+        path = settings.thumb_dir / "_cover" / m.thumb_path
+        src = settings.media_dir / m.file_path
+        if not path.exists():
+            if not src.exists():
+                raise HTTPException(404, "file missing")
+            make_cover(src, path)
     elif m.file_path:
         path = settings.media_dir / m.file_path
     else:

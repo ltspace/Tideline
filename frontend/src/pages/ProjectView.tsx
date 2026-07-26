@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
+import { confirmDialog, promptDialog } from '../components/Dialog'
+import { Check, Cross } from '../components/icons'
 import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
 import { useStuck } from '../hooks/useStuck'
 import type { DigestEntry, Material, Project } from '../types'
@@ -49,7 +51,13 @@ export default function ProjectView() {
   async function sendFeedback(entry: DigestEntry, confirm: boolean) {
     let comment = ''
     if (!confirm) {
-      comment = window.prompt('这条哪里不对？（你的纠正本身也是重要的记忆材料）') ?? ''
+      comment =
+        (await promptDialog({
+          title: '这条哪里不对？',
+          body: '纠正会被记录下来，用于修正纪要。',
+          prompt: { placeholder: '写下正确的情况…', multiline: true },
+          confirmLabel: '提交纠正',
+        })) ?? ''
       if (!comment.trim()) return
     }
     await api.post(`/api/projects/${projectId}/feedback`, {
@@ -65,16 +73,25 @@ export default function ProjectView() {
 
   async function removeProject() {
     if (!project) return
-    const typed = window.prompt(
-      `删除整个项目？照片、讲述、回应、纪要会一并删除，无法恢复。\n输入项目名「${project.name}」确认：`,
-    )
+    const typed = await promptDialog({
+      title: '删除整个项目？',
+      body: `照片、讲述、回应、纪要会一并删除，无法恢复。\n输入项目名「${project.name}」确认：`,
+      prompt: { placeholder: project.name },
+      confirmLabel: '删除',
+      danger: true,
+    })
     if (typed !== project.name) return
     await api.del(`/api/projects/${projectId}`)
     nav('/', { replace: true })
   }
 
   async function rebuildDigest() {
-    if (!window.confirm('从全部事件重放重建纪要？（现有条目会被替换，讲述本身不受影响）')) return
+    const ok = await confirmDialog({
+      title: '重建纪要？',
+      body: '从全部事件重放重建。现有条目会被替换，讲述本身不受影响。',
+      confirmLabel: '重建',
+    })
+    if (!ok) return
     await api.post(`/api/projects/${projectId}/digest/rebuild`)
     // 重建在后台跑（逐批 LLM 调用），稍等再刷新一次
     setTimeout(async () => {
@@ -110,6 +127,7 @@ export default function ProjectView() {
       <div ref={sentinel} style={{ height: 1 }} aria-hidden />
       <div className={`topbar${stuck ? ' stuck' : ''}`}>
         <Link to="/" className="back">‹ 全部项目</Link>
+        <span className="bar-title">{project?.name}</span>
         <span className="spacer" />
         <button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>
           {uploading ? '上传中…' : '导入照片'}
@@ -133,7 +151,7 @@ export default function ProjectView() {
       {addingText && (
         <form onSubmit={addText} className="card panel-in stack-2" style={{ marginBottom: 'var(--sp-3)' }}>
           <textarea
-            placeholder="一段日记、聊天记录、当时随手记的话……任何能唤起记忆的文字"
+            placeholder="粘贴一段当时的文字：日记、聊天记录、随手记的话"
             value={textDraft}
             onChange={(e) => setTextDraft(e.target.value)}
             autoFocus
@@ -164,7 +182,7 @@ export default function ProjectView() {
 
       {showDigest && (
         <div className="card panel-in" style={{ marginBottom: 'var(--sp-4)' }}>
-          {digest.length === 0 && <p className="dim">纪要还是空的——去讲述几张照片吧。</p>}
+          {digest.length === 0 && <p className="dim">纪要还是空的。讲述几张照片后会自动生成。</p>}
           {digest.map((d) => (
             <div key={d.id} className="row spread" style={{ margin: 'var(--sp-2) 0', alignItems: 'flex-start' }}>
               <p className="digest-line">
@@ -172,8 +190,8 @@ export default function ProjectView() {
                 {d.content}
               </p>
               <span className="row" style={{ gap: 'var(--sp-1)', flexShrink: 0 }}>
-                <button className="quiet" title="确认这条理解" onClick={() => sendFeedback(d, true)}>✓</button>
-                <button className="quiet" title="纠正这条理解" onClick={() => sendFeedback(d, false)}>✗</button>
+                <button className="icon" title="确认这条理解" onClick={() => sendFeedback(d, true)}><Check /></button>
+                <button className="icon" title="纠正这条理解" onClick={() => sendFeedback(d, false)}><Cross /></button>
               </span>
             </div>
           ))}
@@ -203,7 +221,7 @@ export default function ProjectView() {
       ))}
 
       {materials.length === 0 && (
-        <p className="empty-prose">还没有材料。把那段日子的照片全部导进来，按时间摊开。</p>
+        <p className="empty-prose">还没有材料，先导入照片。</p>
       )}
     </div>
   )

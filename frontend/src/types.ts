@@ -9,6 +9,8 @@ export interface Project {
   updated_at: string
   material_count: number
   narrated_count: number
+  cover_material_id: number | null
+  last_narrated_at: string | null
 }
 
 export interface Material {
@@ -36,6 +38,33 @@ export interface MemoryEvent {
   type: 'narration' | 'note_only' | 'ai_response' | 'user_confirm' | 'user_correction' | 'system'
   content: string
   created_at: string
+}
+
+export interface EngineInfo {
+  available: boolean
+  detail: string
+  models: string
+}
+
+export interface SystemStatus {
+  app: {
+    provider: string
+    project_count: number
+    material_count: number
+    event_count: number
+    db_size_bytes: number
+  }
+  bridge: {
+    configured: boolean
+    reachable: boolean
+    latency_ms?: number
+    protocol?: number
+    default_engine?: string
+    engines?: Record<string, EngineInfo>
+    error?: string
+  }
+  /** 当前引擎选择；空 = 跟随桥接主机默认 */
+  engine: string
 }
 
 export interface DigestEntry {

@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { currentTheme, toggleTheme } from '../theme'
+import { Check, Dots } from './icons'
 
 /** ··· 溢出菜单：把次要操作收进二级栏，保持一级界面安静。
  *  原生 Popover：顶层渲染、点外部/Esc 关闭、焦点归还都是免费的；
@@ -10,11 +11,7 @@ export default function MoreMenu({ title = '更多操作', children }: { title?:
   return (
     <>
       <button className="icon" popoverTarget={id} aria-label={title} title={title}>
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden>
-          <circle cx="3.5" cy="9" r="1.5" />
-          <circle cx="9" cy="9" r="1.5" />
-          <circle cx="14.5" cy="9" r="1.5" />
-        </svg>
+        <Dots />
       </button>
       <div
         id={id}
@@ -39,7 +36,7 @@ export function ThemeMenuItem() {
   return (
     <button onClick={() => setTheme(toggleTheme())}>
       深色外观
-      {theme === 'dark' && <span className="check">✓</span>}
+      {theme === 'dark' && <span className="check"><Check /></span>}
     </button>
   )
 }

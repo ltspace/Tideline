@@ -112,6 +112,18 @@ class Event(Base):
         return json.loads(self.payload_json or "{}")
 
 
+class AppSetting(Base):
+    """运行期可热改的少量应用设置（如桥接引擎选择），区别于环境变量类静态配置。"""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class DigestEntry(Base):
     """项目纪要：派生缓存，可随时从事件流重建（决策 6/10）。"""
 

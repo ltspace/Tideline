@@ -20,6 +20,10 @@
 .PARAMETER Port
     bridge_server 监听端口，默认 18080，需要和 cloudflared-config.yml 里的 service 端口一致。
 
+.PARAMETER Cli
+    默认 CLI 引擎（claude 或 codex），写进 run-bridge.cmd 的 TIDELINE_BRIDGE_CLI。
+    默认 claude。应用内「服务状态」页可随时热切换，此处只决定未指定时的缺省引擎。
+
 .PARAMETER InstallDir
     生成文件的落地目录，默认 %LOCALAPPDATA%\tideline-bridge。
 #>
@@ -30,6 +34,9 @@ param(
     [string]$RepoPath = (Resolve-Path "$PSScriptRoot\..\.."),
 
     [int]$Port = 18080,
+
+    [ValidateSet("claude", "codex")]
+    [string]$Cli = "claude",
 
     [string]$InstallDir = "$env:LOCALAPPDATA\tideline-bridge"
 )
@@ -63,6 +70,7 @@ $runBridgeLines = @(
     "rem Runs the Tideline bridge server (backend/app/bridge_server.py) via uvicorn.",
     "rem Restarts automatically after a crash (see the loop below).",
     "set TIDELINE_BRIDGE_TOKEN=$Token",
+    "set TIDELINE_BRIDGE_CLI=$Cli",
     ":loop",
     "`"$uvPath`" run --project `"$backendPath`" uvicorn --app-dir `"$backendPath`" app.bridge_server:app --host 127.0.0.1 --port $Port >> `"$InstallDir\bridge.log`" 2>&1",
     "timeout /t 5 /nobreak >nul",

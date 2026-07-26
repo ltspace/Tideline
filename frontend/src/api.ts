@@ -20,6 +20,8 @@ export const api = {
     request<T>(p, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
   patch: <T>(p: string, body: unknown) =>
     request<T>(p, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: <T>(p: string, body: unknown) =>
+    request<T>(p, { method: 'PUT', body: JSON.stringify(body) }),
   del: <T>(p: string) => request<T>(p, { method: 'DELETE' }),
   upload: <T>(p: string, form: FormData) => request<T>(p, { method: 'POST', body: form }),
 }
