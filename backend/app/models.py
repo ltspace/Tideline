@@ -29,7 +29,7 @@ class MaterialKind(StrEnum):
 
 class EventType(StrEnum):
     NARRATION = "narration"          # 用户讲述
-    NOTE_ONLY = "note_only"          # “先记下”：入库但不触发回应
+    NOTE_ONLY = "note_only"          # “先记下”：本轮待回应分段，只入库不调用模型
     AI_RESPONSE = "ai_response"      # AI 回应全文
     USER_CONFIRM = "user_confirm"    # 用户确认某条 AI 理解
     USER_CORRECTION = "user_correction"  # 用户纠正某条 AI 理解

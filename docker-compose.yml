@@ -19,3 +19,13 @@ services:
     volumes:
       # NAS 上换成实际数据卷路径，例如 /share/Container/tideline/data
       - ./backend/data:/srv/backend/data
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: tideline-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file:
+      - .cloudflared.env
+    depends_on:
+      - tideline

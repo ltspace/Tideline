@@ -23,7 +23,10 @@ router = APIRouter(prefix="/api", tags=["memory"])
 
 
 def _ai_response_sse(
-    project_id: int, mat_id: int, narration_event_id: int, ctx: ResponseContext
+    project_id: int,
+    mat_id: int,
+    narration_event_ids: list[int],
+    ctx: ResponseContext,
 ) -> StreamingResponse:
     """流式回应的公共实现：心跳保活 + 上游停滞超时 + 断连也保存已生成部分。
 
@@ -48,11 +51,17 @@ def _ai_response_sse(
                 material_id=mat_id,
                 type=EventType.AI_RESPONSE,
                 content="".join(chunks),
-                payload_json=json.dumps({"narration_event_id": narration_event_id}),
+                payload_json=json.dumps(
+                    {
+                        # 保留单数键兼容既有数据读取；复数键记录本轮实际消费的完整分段。
+                        "narration_event_id": narration_event_ids[-1],
+                        "narration_event_ids": narration_event_ids,
+                    }
+                ),
             )
             db2.add(resp_ev)
             db2.commit()
-            event_ids = [narration_event_id, resp_ev.id]
+            event_ids = [*narration_event_ids, resp_ev.id]
         finally:
             db2.close()
         # 纪要更新（调用 B）是一次 LLM 调用，放守护线程避免拖住连接关闭
@@ -104,6 +113,43 @@ def _ai_response_sse(
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
+def _narration_batch(db: Session, material_id: int, final_event: Event) -> list[Event]:
+    """重建一次回应的用户输入批次。
+
+    “先记下”是同一轮讲述里的分段气口：取上一次回应之后、最终发送事件之前
+    的全部 note_only，再接上最终发送的 narration。用事件边界而不是条数限制，
+    因而长讲述不会丢掉较早分段；重试时也能重建出完全相同的批次。
+    """
+    previous_response_id = db.scalar(
+        select(Event.id)
+        .where(
+            Event.material_id == material_id,
+            Event.type == EventType.AI_RESPONSE,
+            Event.id < final_event.id,
+        )
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    pending = list(
+        db.scalars(
+            select(Event)
+            .where(
+                Event.material_id == material_id,
+                Event.type == EventType.NOTE_ONLY,
+                Event.id > (previous_response_id or 0),
+                Event.id < final_event.id,
+            )
+            .order_by(Event.id)
+        )
+    )
+    return [*pending, final_event]
+
+
+def _batch_text(events: list[Event]) -> str:
+    """保留分段边界，作为一条完整的本轮用户消息交给模型。"""
+    return "\n\n".join(event.content for event in events)
+
+
 @router.get("/materials/{material_id}/events", response_model=list[EventOut])
 def material_events(material_id: int, db: Session = Depends(get_db)):
     rows = db.scalars(
@@ -116,11 +162,13 @@ def material_events(material_id: int, db: Session = Depends(get_db)):
 def narrate(
     material_id: int,
     body: NarrationIn,
-    background: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """讲述入库。note_only=true 时（“先记下”）只入库不触发回应；
-    否则返回 SSE 流式 AI 回应，结束后落 ai_response 事件并触发纪要后台更新。"""
+    """讲述入库。
+
+    note_only=true 时只保存一个待回应分段，不调用任何模型；最终发送时，把上次
+    回应后的全部待回应分段与当前内容合成一轮，流式回应，随后统一更新纪要。
+    """
     material = db.get(Material, material_id)
     if material is None:
         raise HTTPException(404, "material not found")
@@ -139,11 +187,17 @@ def narrate(
     db.commit()
 
     if body.note_only:
-        background.add_task(update_digest_for_events, project.id, [ev.id])
         return {"ok": True, "event_id": ev.id, "responded": False}
 
-    ctx = build_response_context(db, project, material, body.content.strip())
-    return _ai_response_sse(project.id, material.id, ev.id, ctx)
+    batch = _narration_batch(db, material.id, ev)
+    ctx = build_response_context(
+        db,
+        project,
+        material,
+        _batch_text(batch),
+        before_event_id=batch[0].id,
+    )
+    return _ai_response_sse(project.id, material.id, [event.id for event in batch], ctx)
 
 
 @router.post("/materials/{material_id}/respond")
@@ -165,8 +219,15 @@ def respond_again(material_id: int, db: Session = Depends(get_db)):
     )
     if last is None:
         raise HTTPException(409, "no narration to respond to")
-    ctx = build_response_context(db, project, material, last.content)
-    return _ai_response_sse(project.id, material.id, last.id, ctx)
+    batch = _narration_batch(db, material.id, last)
+    ctx = build_response_context(
+        db,
+        project,
+        material,
+        _batch_text(batch),
+        before_event_id=batch[0].id,
+    )
+    return _ai_response_sse(project.id, material.id, [event.id for event in batch], ctx)
 
 
 @router.post("/projects/{project_id}/feedback")

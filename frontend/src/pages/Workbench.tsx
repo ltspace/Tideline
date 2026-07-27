@@ -59,6 +59,37 @@ export default function Workbench() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const { stuck, sentinel } = useStuck()
 
+  // Android 浏览器默认只缩小 visual viewport，sticky 仍可能贴在被键盘遮住的
+  // layout viewport 底部。把两者的差值交给 CSS，输入框增高时也能留在键盘上方。
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const input = inputRef.current
+    if (!viewport) return
+
+    function syncKeyboardInset() {
+      // 地址栏收放和双指缩放也会改变 visual viewport；只有输入框聚焦时
+      // 才把差值视为键盘遮挡，避免平时滚动时 composer 无故上浮。
+      const focused = document.activeElement === input
+      const inset = focused
+        ? Math.max(0, window.innerHeight - viewport!.height - viewport!.offsetTop)
+        : 0
+      document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`)
+    }
+
+    syncKeyboardInset()
+    viewport.addEventListener('resize', syncKeyboardInset)
+    viewport.addEventListener('scroll', syncKeyboardInset)
+    input?.addEventListener('focus', syncKeyboardInset)
+    input?.addEventListener('blur', syncKeyboardInset)
+    return () => {
+      viewport.removeEventListener('resize', syncKeyboardInset)
+      viewport.removeEventListener('scroll', syncKeyboardInset)
+      input?.removeEventListener('focus', syncKeyboardInset)
+      input?.removeEventListener('blur', syncKeyboardInset)
+      document.documentElement.style.removeProperty('--keyboard-inset')
+    }
+  }, [])
+
   // 讲述输入框随内容长高：撑到 scrollHeight，上限由 CSS max-height 兜住。
   // useLayoutEffect：在绘制前完成，避免增高时闪一帧旧高度。
   useLayoutEffect(() => {
@@ -207,6 +238,13 @@ export default function Workbench() {
   }
 
   const hasNarration = events.some((e) => e.type === 'narration')
+  const lastResponseId = events.reduce(
+    (latest, event) => event.type === 'ai_response' ? Math.max(latest, event.id) : latest,
+    0,
+  )
+  const pendingNoteCount = events.filter(
+    (event) => event.type === 'note_only' && event.id > lastResponseId,
+  ).length
 
   const typeLabel: Record<string, string> = {
     narration: '讲述',
@@ -366,7 +404,14 @@ export default function Workbench() {
                 <button className="quiet" disabled={busy || !input.trim()} onClick={() => send(true)} title="只入库，不触发 AI 回应">
                   先记下
                 </button>
-                <button className="primary" disabled={busy || !input.trim()} onClick={() => send(false)} title="发送（Ctrl+Enter）">
+                <button
+                  className="primary"
+                  disabled={busy || !input.trim()}
+                  onClick={() => send(false)}
+                  title={pendingNoteCount > 0
+                    ? `发送当前内容，并一并回应此前先记下的 ${pendingNoteCount} 段`
+                    : '发送（Ctrl+Enter）'}
+                >
                   {busy ? '回应中…' : '发送'}
                 </button>
               </div>

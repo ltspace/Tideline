@@ -715,10 +715,18 @@ form.new-frame:focus-within { border-color: var(--accent-soft); }
 @media (max-width: 899px) {
   :root { --gutter: 12px; }
   .photo-stage img { max-height: 36vh; }
-  .dialogue { max-height: none; }
+  /* 手机端让对话并入页面主滚动。若保留 overflow:auto + contain，
+     不够高的对话区会吞掉从消息文字上开始的触摸滚动。 */
+  .dialogue {
+    max-height: none;
+    overflow-y: visible;
+    overscroll-behavior: auto;
+  }
   .composer textarea { max-height: 32vh; } /* 长高上限收紧，照片和对话仍可见 */
   .composer-dock {
-    position: sticky; bottom: 0;
+    position: sticky;
+    bottom: var(--keyboard-inset, 0px);
+    z-index: 10;
     margin: 0 calc(-1 * var(--gutter)) calc(-1 * var(--sp-7));
     padding: var(--sp-2) var(--gutter) calc(var(--sp-2) + env(safe-area-inset-bottom));
     background: var(--glass);

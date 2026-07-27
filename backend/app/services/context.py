@@ -36,7 +36,12 @@ def _narrations_for(db: Session, material_id: int, limit: int = 3) -> list[str]:
 
 
 def build_response_context(
-    db: Session, project: Project, material: Material, latest_input: str
+    db: Session,
+    project: Project,
+    material: Material,
+    latest_input: str,
+    *,
+    before_event_id: int | None = None,
 ) -> ResponseContext:
     digest_lines = [
         f"[{d.category}] {d.content}"
@@ -65,17 +70,18 @@ def build_response_context(
                 neighbor_texts.append(f"({when}) {text[:200]}")
 
     # 最近对话：当前材料上的讲述与回应
+    recent_query = select(Event).where(
+        Event.material_id == material.id,
+        Event.type.in_(
+            [EventType.NARRATION, EventType.NOTE_ONLY, EventType.AI_RESPONSE]
+        ),
+    )
+    if before_event_id is not None:
+        # 本轮批次会作为 latest_input 单独传入，不能再从最近对话重复注入。
+        recent_query = recent_query.where(Event.id < before_event_id)
     recent = list(
         db.scalars(
-            select(Event)
-            .where(
-                Event.material_id == material.id,
-                Event.type.in_(
-                    [EventType.NARRATION, EventType.NOTE_ONLY, EventType.AI_RESPONSE]
-                ),
-            )
-            .order_by(Event.id.desc())
-            .limit(settings.recent_events)
+            recent_query.order_by(Event.id.desc()).limit(settings.recent_events)
         )
     )[::-1]
     dialogue: list[tuple[str, str]] = [

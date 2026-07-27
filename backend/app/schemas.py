@@ -69,7 +69,7 @@ class MaterialUpdate(BaseModel):
 
 class NarrationIn(BaseModel):
     content: str
-    # true = “先记下”，只入库不触发 AI 回应
+    # true = “先记下”，作为本轮待回应分段只入库，不调用任何模型
     note_only: bool = False
 
 
