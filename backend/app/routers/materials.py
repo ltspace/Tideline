@@ -9,7 +9,14 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..models import Event, EventType, Material, MaterialKind, Project
-from ..schemas import MaterialOut, MaterialUpdate
+from ..schemas import (
+    MaterialMove,
+    MaterialOut,
+    MaterialUpdate,
+    NarrativeNodeCreate,
+    NarrativePromptUpdate,
+    TextMaterialCreate,
+)
 from ..services.context import sorted_materials
 from ..services.exif import extract_taken_time
 from ..services.images import make_cover, make_thumbnail
@@ -30,7 +37,51 @@ def _material_out(db: Session, m: Material) -> MaterialOut:
         )
         or 0
     )
+    first_narration = db.scalar(
+        select(Event.content)
+        .where(
+            Event.material_id == m.id,
+            Event.type.in_([EventType.NARRATION, EventType.NOTE_ONLY]),
+        )
+        .order_by(Event.id)
+        .limit(1)
+    )
+    out.preview = m.text_content.strip() or (first_narration or "")
     return out
+
+
+def _place_material(
+    db: Session,
+    project_id: int,
+    material: Material,
+    position: str,
+    anchor_material_id: int | None,
+) -> None:
+    """把材料放进项目的显式叙事顺序，并把顺序归一化。
+
+    项目第一次出现人工插入/移动时，先保留当下的时间排序，再为全部材料
+    写入等距顺序键。之后新导入的照片追加到末尾，不会穿过用户已经安排好的
+    叙事结构。
+    """
+    ordered = [m for m in sorted_materials(db, project_id) if m.id != material.id]
+    if position in {"before", "after"}:
+        if anchor_material_id is None:
+            raise HTTPException(422, "anchor material is required")
+        anchor_index = next(
+            (i for i, item in enumerate(ordered) if item.id == anchor_material_id),
+            None,
+        )
+        if anchor_index is None:
+            raise HTTPException(404, "anchor material not found in project")
+        insertion_index = anchor_index + (1 if position == "after" else 0)
+    elif position == "start":
+        insertion_index = 0
+    else:
+        insertion_index = len(ordered)
+
+    ordered.insert(insertion_index, material)
+    for index, item in enumerate(ordered):
+        item.manual_order = float((index + 1) * 1024)
 
 
 @router.get("/projects/{project_id}/materials", response_model=list[MaterialOut])
@@ -47,6 +98,9 @@ def upload_materials(
         raise HTTPException(404, "project not found")
 
     created: list[Material] = []
+    last_manual_order = db.scalar(
+        select(func.max(Material.manual_order)).where(Material.project_id == project_id)
+    )
     for f in files:
         ext = Path(f.filename or "").suffix.lower()
         is_image = ext in _IMAGE_EXTS
@@ -61,6 +115,10 @@ def upload_materials(
             filename=f.filename or "",
             file_path=rel,
         )
+        if last_manual_order is not None:
+            # 用户已经人工编排过故事时，新材料明确追加，避免按 EXIF 穿插进已有结构。
+            last_manual_order += 1024
+            m.manual_order = last_manual_order
         if is_image:
             taken, offset, reliable = extract_taken_time(dst)
             m.taken_at, m.tz_offset_minutes, m.time_reliable = taken, offset, reliable
@@ -79,19 +137,76 @@ def upload_materials(
 
 
 @router.post("/projects/{project_id}/texts", response_model=MaterialOut)
-def add_text_material(project_id: int, body: dict, db: Session = Depends(get_db)):
+def add_text_material(
+    project_id: int, body: TextMaterialCreate, db: Session = Depends(get_db)
+):
     if db.get(Project, project_id) is None:
         raise HTTPException(404, "project not found")
+
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, "empty text")
+
     m = Material(
         project_id=project_id,
         kind=MaterialKind.TEXT,
-        text_content=body.get("text", ""),
-        note=body.get("note", ""),
+        filename="文字叙事段",
+        text_content=text,
         time_reliable=False,
     )
     db.add(m)
+    db.flush()
+    _place_material(
+        db, project_id, m, body.position, body.anchor_material_id
+    )
     db.commit()
     return _material_out(db, m)
+
+
+_NARRATIVE_LABELS = {
+    "background": "开头背景",
+    "process": "中间过程",
+    "feeling": "回看感受",
+    "transition": "转折与过渡",
+    "free": "自由讲述",
+}
+
+
+@router.post("/projects/{project_id}/narratives", response_model=MaterialOut)
+def add_narrative_node(
+    project_id: int, body: NarrativeNodeCreate, db: Session = Depends(get_db)
+):
+    if db.get(Project, project_id) is None:
+        raise HTTPException(404, "project not found")
+    node = Material(
+        project_id=project_id,
+        kind=MaterialKind.NARRATIVE,
+        filename=_NARRATIVE_LABELS[body.prompt_kind],
+        time_reliable=False,
+    )
+    db.add(node)
+    db.flush()
+    _place_material(
+        db, project_id, node, body.position, body.anchor_material_id
+    )
+    db.commit()
+    return _material_out(db, node)
+
+
+@router.patch("/materials/{material_id}/narrative-prompt", response_model=MaterialOut)
+def update_narrative_prompt(
+    material_id: int,
+    body: NarrativePromptUpdate,
+    db: Session = Depends(get_db),
+):
+    node = db.get(Material, material_id)
+    if node is None:
+        raise HTTPException(404, "material not found")
+    if node.kind not in {MaterialKind.NARRATIVE, MaterialKind.TEXT}:
+        raise HTTPException(409, "material is not a narrative node")
+    node.filename = _NARRATIVE_LABELS[body.prompt_kind]
+    db.commit()
+    return _material_out(db, node)
 
 
 @router.patch("/materials/{material_id}", response_model=MaterialOut)
@@ -107,6 +222,24 @@ def update_material(material_id: int, body: MaterialUpdate, db: Session = Depend
         m.time_reliable = True
     db.commit()
     return _material_out(db, m)
+
+
+@router.post("/materials/{material_id}/move", response_model=MaterialOut)
+def move_material(material_id: int, body: MaterialMove, db: Session = Depends(get_db)):
+    material = db.get(Material, material_id)
+    if material is None:
+        raise HTTPException(404, "material not found")
+    if body.anchor_material_id == material.id:
+        raise HTTPException(422, "material cannot be its own anchor")
+    _place_material(
+        db,
+        material.project_id,
+        material,
+        body.position,
+        body.anchor_material_id,
+    )
+    db.commit()
+    return _material_out(db, material)
 
 
 @router.delete("/materials/{material_id}")

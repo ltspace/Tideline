@@ -64,6 +64,9 @@ def build_response_context(
                 continue
             snippets = _narrations_for(db, m.id, limit=1)
             desc = m.note or m.text_content[:80] or ""
+            if material.kind == MaterialKind.NARRATIVE and not desc:
+                # 纯文字节点不读取邻图，但仍需要知道自己位于哪些材料之间。
+                desc = m.filename or f"材料 {m.id}"
             if snippets or desc:
                 when = m.taken_at.strftime("%m-%d %H:%M") if m.taken_at else "?"
                 text = snippets[0] if snippets else desc
@@ -100,6 +103,10 @@ def build_response_context(
         desc_parts.append(f"用户备注：{material.note}")
     if material.text_content:
         desc_parts.append(f"文字内容：{material.text_content}")
+    if material.kind == MaterialKind.NARRATIVE:
+        desc_parts.append(
+            f"当前是一个不附带图片的纯文字叙事节点；用户选择的起点是：{material.filename or '自由讲述'}。"
+        )
 
     return ResponseContext(
         project_name=project.name,

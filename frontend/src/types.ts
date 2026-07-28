@@ -16,7 +16,7 @@ export interface Project {
 export interface Material {
   id: number
   project_id: number
-  kind: 'photo' | 'text' | 'audio' | 'other'
+  kind: 'photo' | 'text' | 'narrative' | 'audio' | 'other'
   filename: string
   taken_at: string | null
   tz_offset_minutes: number | null
@@ -29,6 +29,7 @@ export interface Material {
   text_content: string
   created_at: string
   narration_count: number
+  preview: string
 }
 
 export interface MemoryEvent {

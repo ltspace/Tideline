@@ -23,6 +23,7 @@ def utcnow() -> datetime:
 class MaterialKind(StrEnum):
     PHOTO = "photo"
     TEXT = "text"
+    NARRATIVE = "narrative"  # 不依赖附件、直接与 AI 讲述的时间线节点
     AUDIO = "audio"  # 录音管线后置（决策 7），字段先留
     OTHER = "other"
 

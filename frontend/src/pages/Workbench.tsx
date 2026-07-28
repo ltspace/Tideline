@@ -5,6 +5,8 @@ import { confirmDialog } from '../components/Dialog'
 import { ChevronLeft, ChevronRight, Star } from '../components/icons'
 import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
 import { useStuck } from '../hooks/useStuck'
+import { isNarrative, narrativeCue, NARRATIVE_PROMPTS } from '../narrative'
+import type { NarrativePromptKind } from '../narrative'
 import type { Material, MemoryEvent } from '../types'
 
 /** 横向胶片条必须自己控制图片加载。
@@ -55,6 +57,7 @@ export default function Workbench() {
   const [sendError, setSendError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [editingNote, setEditingNote] = useState(false)
+  const [changingDirection, setChangingDirection] = useState(false)
   const dialogueRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const { stuck, sentinel } = useStuck()
@@ -101,6 +104,7 @@ export default function Workbench() {
 
   const mid = Number(materialId)
   const material = materials.find((m) => m.id === mid)
+  const narrativeMode = isNarrative(material)
   const idx = useMemo(() => materials.findIndex((m) => m.id === mid), [materials, mid])
   const prev = idx > 0 ? materials[idx - 1] : null
   const next = idx >= 0 && idx < materials.length - 1 ? materials[idx + 1] : null
@@ -119,11 +123,16 @@ export default function Workbench() {
     setInput('')
     setSendError(null)
     setEditingNote(false)
+    setChangingDirection(false)
   }, [loadEvents])
 
   useEffect(() => {
     dialogueRef.current?.scrollTo({ top: dialogueRef.current.scrollHeight })
   }, [events, streaming, sendError])
+
+  useEffect(() => {
+    if (narrativeMode && events.length === 0) inputRef.current?.focus()
+  }, [narrativeMode, events.length])
 
   // 桌面端方向键翻照片（输入框聚焦时不抢按键）
   useEffect(() => {
@@ -210,11 +219,19 @@ export default function Workbench() {
     setMaterials((ms) => ms.map((m) => (m.id === mid ? { ...m, note } : m)))
   }
 
+  async function changeDirection(promptKind: NarrativePromptKind) {
+    const updated = await api.patch<Material>(`/api/materials/${mid}/narrative-prompt`, {
+      prompt_kind: promptKind,
+    })
+    setMaterials((items) => items.map((item) => item.id === mid ? updated : item))
+    setChangingDirection(false)
+  }
+
   async function removeMaterial() {
     if (!material) return
     const n = events.filter((e) => e.type !== 'ai_response').length
     const ok = await confirmDialog({
-      title: '删除这份材料？',
+      title: narrativeMode ? '删除这段纯文字讲述？' : '删除这份材料？',
       body: n > 0 ? `它有 ${n} 条讲述记录，会一并删除，无法恢复。` : '删除后无法恢复。',
       confirmLabel: '删除',
       danger: true,
@@ -253,7 +270,6 @@ export default function Workbench() {
     user_confirm: '确认',
     user_correction: '纠正',
   }
-
   return (
     <div>
       <div ref={sentinel} style={{ height: 1 }} aria-hidden />
@@ -278,17 +294,24 @@ export default function Workbench() {
           <ChevronRight />
         </button>
         <MoreMenu title="这份材料的更多操作">
-          <button onClick={toggleSkip}>{material?.skipped ? '取消跳过' : '跳过这张'}</button>
+          <button onClick={toggleSkip}>
+            {material?.skipped ? '取消跳过' : narrativeMode ? '跳过这段' : '跳过这张'}
+          </button>
           {hasNarration && (
             <button disabled={busy || !!streaming} title="对最近一次讲述重新生成回应" onClick={retryRespond}>
               重新回应
             </button>
           )}
+          {narrativeMode && (
+            <button onClick={() => setChangingDirection(true)}>更改讲述方向…</button>
+          )}
           <div className="sep" />
           <ThemeMenuItem />
           <button onClick={() => nav('/console')}>服务状态</button>
           <div className="sep" />
-          <button className="danger" title="删除这份材料及其讲述" onClick={removeMaterial}>删除材料…</button>
+          <button className="danger" title="删除这份材料及其讲述" onClick={removeMaterial}>
+            {narrativeMode ? '删除叙事节点…' : '删除材料…'}
+          </button>
         </MoreMenu>
       </div>
       <div className="workbench">
@@ -300,18 +323,60 @@ export default function Workbench() {
                 alt={material.filename}
                 fetchPriority="high"
               />
+            ) : narrativeMode ? (
+              <div className="card serif text-narrative-stage">
+                <div className="narrative-kind-row">
+                  <span className="text-kind">纯文字讲述</span>
+                  <button
+                    className="quiet narrative-kind-button"
+                    onClick={() => setChangingDirection((value) => !value)}
+                  >
+                    {material?.filename} · 更改
+                  </button>
+                </div>
+                {changingDirection && (
+                  <div className="narrative-direction-editor panel-in">
+                    <span>选择新的讲述方向</span>
+                    <div>
+                      {NARRATIVE_PROMPTS.map((prompt) => (
+                        <button
+                          key={prompt.kind}
+                          className={material?.filename === prompt.label ? 'active' : ''}
+                          onClick={() => changeDirection(prompt.kind)}
+                        >
+                          {prompt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <h1>{material?.note || material?.filename || '一段讲述'}</h1>
+                {material?.text_content ? (
+                  <p>{material.text_content}</p>
+                ) : events.length === 0 ? (
+                  <p className="narrative-cue">{narrativeCue(material?.filename)}</p>
+                ) : (
+                  <p className="narrative-cue">这段讲述可以随时继续，不必一次说完。</p>
+                )}
+              </div>
             ) : (
-              <div className="card serif">{material?.text_content || material?.filename}</div>
+              <div className="card serif">{material?.filename}</div>
             )}
           </div>
           <div className="row spread" style={{ marginTop: 'var(--sp-2)' }}>
-            <span className="dim">
-              {material?.taken_at?.replace('T', ' ').slice(0, 16) ?? ''}
-              {material && !material.time_reliable && '（时间不可靠）'}
-            </span>
+            {narrativeMode ? (
+              <span className="dim">不依赖图片 · 位于故事时间线第 {idx + 1} 位</span>
+            ) : (
+              <span className="dim">
+                {material?.taken_at?.replace('T', ' ').slice(0, 16) ?? ''}
+                {material && !material.time_reliable && '（时间不可靠）'}
+              </span>
+            )}
             <div className="row" style={{ gap: 'var(--sp-1)' }}>
-              {!editingNote && !material?.note && (
-                <button className="quiet" onClick={() => setEditingNote(true)}>＋ 备注</button>
+              {!editingNote && (narrativeMode || !material?.note) && (
+                <button className="quiet" onClick={() => setEditingNote(true)}>
+                  {narrativeMode ? '修改标题' : '＋ 备注'}
+                </button>
               )}
               <button
                 className={`icon star ${material?.important ? 'active' : ''}`}
@@ -322,11 +387,11 @@ export default function Workbench() {
               </button>
             </div>
           </div>
-          {(editingNote || !!material?.note) && (
+          {(editingNote || (!narrativeMode && !!material?.note)) && (
             <input
               className="note-input"
               style={{ marginTop: 'var(--sp-2)' }}
-              placeholder="一句话备注（可选）"
+              placeholder={narrativeMode ? '给这段讲述起个名字（可选）' : '一句话备注（可选）'}
               defaultValue={material?.note ?? ''}
               key={`note-${mid}`}
               autoFocus={editingNote}
@@ -345,7 +410,7 @@ export default function Workbench() {
                 {m.kind === 'photo' ? (
                   <FilmstripImage materialId={m.id} />
                 ) : (
-                  <div style={{ fontSize: 10, padding: 3, overflow: 'hidden' }}>{m.text_content.slice(0, 20) || 'txt'}</div>
+                  <div className="filmstrip-text">{m.note || m.preview.slice(0, 20) || m.filename || '讲述'}</div>
                 )}
               </div>
             ))}
@@ -355,7 +420,10 @@ export default function Workbench() {
         <div className="stack-2">
           <div className="dialogue" ref={dialogueRef}>
             {events.length === 0 && !streaming && (
-              <p className="empty-prose">还没有讲述。</p>
+              <div className="dialogue-empty">
+                <p>{narrativeMode ? '第一句话会直接发给 AI。' : '还没有讲述。'}</p>
+                {narrativeMode && <span>不需要先写成文章，想到哪里就从哪里开始。</span>}
+              </div>
             )}
             {events.map((e, i) => (
               <div key={e.id > 0 ? e.id : `tmp-${i}`} className={`msg ${e.type === 'ai_response' ? 'ai' : 'user'}`}>
@@ -393,7 +461,9 @@ export default function Workbench() {
               <textarea
                 ref={inputRef}
                 rows={1}
-                placeholder="讲述（手机上可用输入法的语音转文字）"
+                placeholder={narrativeMode
+                  ? events.length === 0 ? '从这里开始讲…' : '继续讲这一段…'
+                  : '讲述（手机上可用输入法的语音转文字）'}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {

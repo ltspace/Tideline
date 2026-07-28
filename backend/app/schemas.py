@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -56,6 +57,7 @@ class MaterialOut(BaseModel):
     text_content: str
     created_at: datetime
     narration_count: int = 0
+    preview: str = ""
 
 
 class MaterialUpdate(BaseModel):
@@ -65,6 +67,31 @@ class MaterialUpdate(BaseModel):
     auxiliary: bool | None = None
     skipped: bool | None = None
     note: str | None = None
+
+
+class TextMaterialCreate(BaseModel):
+    """可插入时间线任意位置的纯文字叙事段。"""
+
+    text: str
+    position: Literal["start", "end", "before", "after"] = "end"
+    anchor_material_id: int | None = None
+
+
+class NarrativeNodeCreate(BaseModel):
+    """在时间线指定位置开启一个不依赖图片的讲述节点。"""
+
+    prompt_kind: Literal["background", "process", "feeling", "transition", "free"] = "free"
+    position: Literal["start", "end", "before", "after"] = "end"
+    anchor_material_id: int | None = None
+
+
+class NarrativePromptUpdate(BaseModel):
+    prompt_kind: Literal["background", "process", "feeling", "transition", "free"]
+
+
+class MaterialMove(BaseModel):
+    position: Literal["start", "end", "before", "after"]
+    anchor_material_id: int | None = None
 
 
 class NarrationIn(BaseModel):
