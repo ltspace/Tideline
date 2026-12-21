@@ -17,26 +17,20 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-change-me"
     session_max_age: int = 60 * 60 * 24 * 30  # 30 天
 
-    # AI provider：auto | api | claude_cli | bridge | echo
-    # auto = 有 API key 用 API；否则本机有 claude CLI 就用 CLI（走订阅）；再否则占位
-    # bridge = 转发到远端桥接服务（跑在能用 Claude Code CLI 的机器上），用于本机无法直连 Anthropic 的部署
+    # AI provider：auto | agy | bridge | echo
+    # auto = 本机检测到 agy CLI 就走 Antigravity CLI（走订阅）；否则占位回应（echo）
+    # bridge = 转发到远端桥接服务（跑在装有 agy CLI 的机器上），用于部署机无法直连 Antigravity 的场景
     ai_provider: str = "auto"
     bridge_url: str = ""
     bridge_token: str = ""
-    anthropic_api_key: str = ""
-    response_model: str = "claude-sonnet-5"
-    digest_model: str = "claude-haiku-4-5-20251001"
-    # claude CLI 模式下用别名（CLI 解析到最新版本）；回应质量是产品命门，默认 opus，
-    # 想用最强可设 TIDELINE_CLI_RESPONSE_MODEL=fable（注意高级模型额度消耗更快）
-    cli_response_model: str = "opus"
-    cli_digest_model: str = "haiku"
-    # 桥接主机的默认 CLI 引擎（claude | codex），NAS 端未随请求指定时生效
-    bridge_cli: str = "claude"
-    # codex CLI（ChatGPT 订阅）模式的模型与推理力度（模型名以 codex 登录账号实际可用为准）
-    codex_response_model: str = "gpt-5.6-sol"
-    codex_digest_model: str = "gpt-5.4-mini"
-    codex_response_effort: str = "medium"
-    codex_digest_effort: str = "low"
+    # Antigravity CLI（agy）可执行文件路径（留空则自动探测 PATH 与常见安装位置）
+    agy_bin: str = ""
+    # AGY 默认模型（可在应用内「服务状态」页按全量 AGY 模型列表热切换）
+    agy_response_model: str = "gemini-4-neon-high"
+    agy_digest_model: str = "gemini-4-hydrogen-low"
+    # 可选：显式覆盖 reasoning effort（留空则跟随模型 slug 自带的思考等级）
+    agy_response_effort: str = ""
+    agy_digest_effort: str = ""
     # 发给视觉模型前图片长边降采样上限（决策 11）
     vision_max_px: int = 1024
     # 回应时注入的邻近材料数量（前后各 N 条）

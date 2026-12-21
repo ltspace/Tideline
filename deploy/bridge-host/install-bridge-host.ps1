@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     在 Windows 桥接主机上安装潮痕桥接服务（bridge_server + cloudflared tunnel）的开机自启。
 
@@ -20,9 +20,14 @@
 .PARAMETER Port
     bridge_server 监听端口，默认 18080，需要和 cloudflared-config.yml 里的 service 端口一致。
 
-.PARAMETER Cli
-    默认 CLI 引擎（claude 或 codex），写进 run-bridge.cmd 的 TIDELINE_BRIDGE_CLI。
-    默认 claude。应用内「服务状态」页可随时热切换，此处只决定未指定时的缺省引擎。
+.PARAMETER AgyBin
+    可选：显式指定 agy.exe 路径，写进 run-bridge.cmd 的 TIDELINE_AGY_BIN。留空则由后端自动探测。
+
+.PARAMETER ResponseModel
+    可选：默认回应模型 slug，写进 run-bridge.cmd 的 TIDELINE_AGY_RESPONSE_MODEL。
+
+.PARAMETER DigestModel
+    可选：默认纪要模型 slug，写进 run-bridge.cmd 的 TIDELINE_AGY_DIGEST_MODEL。
 
 .PARAMETER InstallDir
     生成文件的落地目录，默认 %LOCALAPPDATA%\tideline-bridge。
@@ -35,8 +40,11 @@ param(
 
     [int]$Port = 18080,
 
-    [ValidateSet("claude", "codex")]
-    [string]$Cli = "claude",
+    [string]$AgyBin = "",
+
+    [string]$ResponseModel = "",
+
+    [string]$DigestModel = "",
 
     [string]$InstallDir = "$env:LOCALAPPDATA\tideline-bridge"
 )
@@ -69,8 +77,18 @@ $runBridgeLines = @(
     "@echo off",
     "rem Runs the Tideline bridge server (backend/app/bridge_server.py) via uvicorn.",
     "rem Restarts automatically after a crash (see the loop below).",
-    "set TIDELINE_BRIDGE_TOKEN=$Token",
-    "set TIDELINE_BRIDGE_CLI=$Cli",
+    "set TIDELINE_BRIDGE_TOKEN=$Token"
+)
+if ($AgyBin) {
+    $runBridgeLines += "set TIDELINE_AGY_BIN=$AgyBin"
+}
+if ($ResponseModel) {
+    $runBridgeLines += "set TIDELINE_AGY_RESPONSE_MODEL=$ResponseModel"
+}
+if ($DigestModel) {
+    $runBridgeLines += "set TIDELINE_AGY_DIGEST_MODEL=$DigestModel"
+}
+$runBridgeLines += @(
     ":loop",
     "`"$uvPath`" run --project `"$backendPath`" uvicorn --app-dir `"$backendPath`" app.bridge_server:app --host 127.0.0.1 --port $Port >> `"$InstallDir\bridge.log`" 2>&1",
     "timeout /t 5 /nobreak >nul",

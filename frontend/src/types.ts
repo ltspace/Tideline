@@ -41,10 +41,20 @@ export interface MemoryEvent {
   created_at: string
 }
 
-export interface EngineInfo {
+export interface AgyModelOption {
+  id: string
+  label: string
+  group: string
+}
+
+export interface AgyRuntimeInfo {
   available: boolean
+  version: string
+  account: string
   detail: string
-  models: string
+  default_response_model: string
+  default_digest_model: string
+  models: AgyModelOption[]
 }
 
 export interface SystemStatus {
@@ -60,12 +70,14 @@ export interface SystemStatus {
     reachable: boolean
     latency_ms?: number
     protocol?: number
-    default_engine?: string
-    engines?: Record<string, EngineInfo>
     error?: string
   }
-  /** 当前引擎选择；空 = 跟随桥接主机默认 */
-  engine: string
+  agy: AgyRuntimeInfo
+  /** 当前模型选择；空串 = 跟随服务端默认配置 */
+  models: {
+    response_model: string
+    digest_model: string
+  }
 }
 
 export interface DigestEntry {

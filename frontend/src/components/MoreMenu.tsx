@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePresence } from '../hooks/usePresence'
 import { currentTheme, toggleTheme } from '../theme'
 import { Check, Dots } from './icons'
 
@@ -12,6 +13,7 @@ export default function MoreMenu({ title = '更多操作', children }: { title?:
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const { mounted, phase } = usePresence(open, 160)
 
   function close() {
     setOpen(false)
@@ -45,10 +47,11 @@ export default function MoreMenu({ title = '更多操作', children }: { title?:
       >
         <Dots />
       </button>
-      {open &&
+      {mounted &&
         createPortal(
           <div
             className="menu-layer"
+            data-phase={phase}
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) close()
             }}
@@ -57,6 +60,7 @@ export default function MoreMenu({ title = '更多操作', children }: { title?:
               id={id}
               ref={menuRef}
               className="menu"
+              data-phase={phase}
               role="menu"
               onClick={(e) => {
                 if ((e.target as HTMLElement).closest('button')) close()

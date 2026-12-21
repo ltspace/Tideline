@@ -49,6 +49,7 @@ async function streamSSE(path: string, body: unknown, h: StreamHandlers): Promis
     timer = window.setTimeout(onIdle, IDLE_TIMEOUT_MS)
   }
   let settled = false
+  let streamEnded = false
   const done = () => {
     if (!settled) { settled = true; h.onDone() }
   }
@@ -89,8 +90,8 @@ async function streamSSE(path: string, body: unknown, h: StreamHandlers): Promis
         try {
           const data = JSON.parse(chunk.slice(6))
           if (data.delta) h.onDelta(data.delta)
-          if (data.error) { fail(String(data.error)); return }
-          if (data.done) { done(); return }
+          if (data.error) { streamEnded = true; fail(String(data.error)); return }
+          if (data.done) { streamEnded = true; done(); return }
         } catch {
           /* 忽略半包 */
         }
@@ -102,7 +103,7 @@ async function streamSSE(path: string, body: unknown, h: StreamHandlers): Promis
     fail(timedOut ? '等待超时，AI 链路可能暂时不通' : `网络错误：${e instanceof Error ? e.message : String(e)}`)
   } finally {
     clearTimeout(timer)
-    ctrl.abort() // 提前 return 时释放连接；正常结束时是空操作
+    if (!streamEnded) ctrl.abort() // 仅异常中断时取消；正常收尾避免 Chromium 报 net::ERR_ABORTED
   }
 }
 

@@ -2,10 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
+import { notifyProjectsChanged } from '../events'
 import { confirmDialog, promptDialog } from '../components/Dialog'
-import { Check, Cross } from '../components/icons'
-import MoreMenu, { ThemeMenuItem } from '../components/MoreMenu'
-import { useStuck } from '../hooks/useStuck'
+import {
+  Check,
+  Cross,
+  Grip,
+  SidebarPanel,
+  Star,
+  TextNote,
+  UploadPhoto,
+} from '../components/icons'
+import MoreMenu from '../components/MoreMenu'
+import { useFlip } from '../hooks/useFlip'
+import { usePresence } from '../hooks/usePresence'
 import {
   isNarrative,
   narrativeTitle,
@@ -27,31 +37,76 @@ type TimelineBlock =
   | { type: 'materials'; key: string; date: string; materials: Material[] }
   | { type: 'narrative'; key: string; material: Material }
 
+const DIGEST_CATEGORY_LABEL: Record<string, string> = {
+  timeline: '时间线',
+  person: '人物',
+  fact: '事实',
+  open_question: '待确认',
+  emotion: '感受',
+  theme: '脉络',
+}
+
 export default function ProjectView() {
   const { projectId } = useParams()
   const nav = useNavigate()
   const [project, setProject] = useState<Project | null>(null)
   const [materials, setMaterials] = useState<Material[]>([])
   const [digest, setDigest] = useState<DigestEntry[]>([])
-  const [showDigest, setShowDigest] = useState(false)
+  const [showDigest, setShowDigest] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > 1024,
+  )
+  const [confirmedIds, setConfirmedIds] = useState<Record<number, boolean>>({})
+  const [pendingCorrectionIds, setPendingCorrectionIds] = useState<Record<number, boolean>>({})
+  const [freshMaterialIds, setFreshMaterialIds] = useState<Record<number, number>>({})
   const [uploading, setUploading] = useState(false)
   const [creatingNarrative, setCreatingNarrative] = useState(false)
   const [insertTarget, setInsertTarget] = useState<InsertTarget | null>(null)
+  const [shownInsertTarget, setShownInsertTarget] = useState<InsertTarget | null>(null)
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [dragPoint, setDragPoint] = useState({ x: 0, y: 0 })
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const dragRef = useRef<{ materialId: number; pointerId: number } | null>(null)
   const dropTargetRef = useRef<DropTarget | null>(null)
+  const freshTimerRef = useRef<number | null>(null)
   const [filter, setFilter] = useState<'all' | 'unnarrated' | 'important'>('all')
   const fileInput = useRef<HTMLInputElement>(null)
-  const { stuck, sentinel } = useStuck()
+  const digestPresence = usePresence(showDigest, 180)
+  const pickerPresence = usePresence(!!insertTarget, 170)
+
+  const flipRef = useFlip<HTMLDivElement>(
+    [filter, materials.map((m) => m.id).join(',')],
+    draggingId !== null,
+  )
 
   const reload = useCallback(() => {
     api.get<Project>(`/api/projects/${projectId}`).then(setProject).catch(() => {})
     api.get<Material[]>(`/api/projects/${projectId}/materials`).then(setMaterials).catch(() => {})
+    api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`).then(setDigest).catch(() => {})
   }, [projectId])
 
-  useEffect(reload, [reload])
+  useEffect(() => {
+    reload()
+    return () => {
+      if (freshTimerRef.current !== null) window.clearTimeout(freshTimerRef.current)
+    }
+  }, [reload])
+
+  useEffect(() => {
+    if (!insertTarget) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !creatingNarrative) {
+        e.preventDefault()
+        setInsertTarget(null)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [insertTarget, creatingNarrative])
+
+  function openInsert(target: InsertTarget) {
+    setShownInsertTarget(target)
+    setInsertTarget(target)
+  }
 
   async function upload(files: FileList | null) {
     if (!files || files.length === 0) return
@@ -59,10 +114,19 @@ export default function ProjectView() {
     try {
       const form = new FormData()
       for (const f of files) form.append('files', f)
-      await api.upload(`/api/projects/${projectId}/materials`, form)
+      const created = await api.upload<Material[]>(`/api/projects/${projectId}/materials`, form)
+      const freshMap: Record<number, number> = {}
+      created.forEach((m, idx) => {
+        freshMap[m.id] = idx
+      })
+      setFreshMaterialIds(freshMap)
+      if (freshTimerRef.current !== null) window.clearTimeout(freshTimerRef.current)
+      freshTimerRef.current = window.setTimeout(() => setFreshMaterialIds({}), 900)
       reload()
+      notifyProjectsChanged()
     } finally {
       setUploading(false)
+      if (fileInput.current) fileInput.current.value = ''
     }
   }
 
@@ -76,6 +140,7 @@ export default function ProjectView() {
         anchor_material_id: insertTarget.anchorId ?? null,
       })
       setInsertTarget(null)
+      notifyProjectsChanged()
       nav(`/projects/${projectId}/materials/${created.id}?new=1`)
     } finally {
       setCreatingNarrative(false)
@@ -131,9 +196,14 @@ export default function ProjectView() {
 
     const anchorId = Number(targetElement.dataset.dropMaterialId)
     const rect = targetElement.getBoundingClientRect()
-    const position = targetElement.dataset.dropLayout === 'grid'
-      ? event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
-      : event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    const position =
+      targetElement.dataset.dropLayout === 'grid'
+        ? event.clientX < rect.left + rect.width / 2
+          ? 'before'
+          : 'after'
+        : event.clientY < rect.top + rect.height / 2
+          ? 'before'
+          : 'after'
     const nextTarget: DropTarget = { anchorId, position }
     dropTargetRef.current = nextTarget
     setDropTarget(nextTarget)
@@ -150,7 +220,7 @@ export default function ProjectView() {
     try {
       event.currentTarget.releasePointerCapture(event.pointerId)
     } catch {
-      // pointer capture 可能已由浏览器在抬手时自动释放
+      /* pointer capture 可能已自动释放 */
     }
     if (!target) return
     await api.post(`/api/materials/${drag.materialId}/move`, {
@@ -170,9 +240,9 @@ export default function ProjectView() {
 
   async function toggleDigest() {
     if (!showDigest) {
-      setDigest(await api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`))
+      api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`).then(setDigest).catch(() => {})
     }
-    setShowDigest(!showDigest)
+    setShowDigest((v) => !v)
   }
 
   async function sendFeedback(entry: DigestEntry, confirm: boolean) {
@@ -186,28 +256,40 @@ export default function ProjectView() {
           confirmLabel: '提交纠正',
         })) ?? ''
       if (!comment.trim()) return
+      setPendingCorrectionIds((prev) => ({ ...prev, [entry.id]: true }))
     }
     await api.post(`/api/projects/${projectId}/feedback`, {
       digest_entry_id: entry.id,
       confirm,
       comment,
     })
-    setTimeout(async () => {
-      setDigest(await api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`))
-    }, confirm ? 0 : 4000)
+    if (confirm) {
+      setConfirmedIds((prev) => ({ ...prev, [entry.id]: true }))
+      return
+    }
+    window.setTimeout(async () => {
+      const updated = await api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`)
+      setDigest(updated)
+      setPendingCorrectionIds((prev) => {
+        const next = { ...prev }
+        delete next[entry.id]
+        return next
+      })
+    }, 4000)
   }
 
   async function removeProject() {
     if (!project) return
     const typed = await promptDialog({
-      title: '删除整个项目？',
-      body: `照片、讲述、回应、纪要会一并删除，无法恢复。\n输入项目名「${project.name}」确认：`,
+      title: '删除整个卷宗？',
+      body: `照片、讲述、回应、纪要会一并删除，无法恢复。\n输入卷宗名「${project.name}」确认：`,
       prompt: { placeholder: project.name },
       confirmLabel: '删除',
       danger: true,
     })
     if (typed !== project.name) return
     await api.del(`/api/projects/${projectId}`)
+    notifyProjectsChanged()
     nav('/', { replace: true })
   }
 
@@ -219,15 +301,17 @@ export default function ProjectView() {
     })
     if (!ok) return
     await api.post(`/api/projects/${projectId}/digest/rebuild`)
-    setTimeout(async () => {
+    window.setTimeout(async () => {
       setDigest(await api.get<DigestEntry[]>(`/api/projects/${projectId}/digest`))
     }, 6000)
   }
 
   const visible = materials.filter((material) =>
-    filter === 'unnarrated' ? material.narration_count === 0 && !material.skipped
-    : filter === 'important' ? material.important
-    : true,
+    filter === 'unnarrated'
+      ? material.narration_count === 0 && !material.skipped
+      : filter === 'important'
+        ? material.important
+        : true,
   )
 
   const blocks: TimelineBlock[] = []
@@ -255,70 +339,103 @@ export default function ProjectView() {
       <button
         type="button"
         title="在这份材料之前插入纯文字讲述"
-        onClick={() => setInsertTarget({
-          position: 'before',
-          anchorId: material.id,
-          description: `放在「${isNarrative(material) ? narrativeTitle(material) : material.filename}」之前`,
-        })}
+        onClick={() =>
+          openInsert({
+            position: 'before',
+            anchorId: material.id,
+            description: `放在「${isNarrative(material) ? narrativeTitle(material) : material.filename}」之前`,
+          })
+        }
       >
         前＋
       </button>
       <button
         type="button"
         title="在这份材料之后插入纯文字讲述"
-        onClick={() => setInsertTarget({
-          position: 'after',
-          anchorId: material.id,
-          description: `放在「${isNarrative(material) ? narrativeTitle(material) : material.filename}」之后`,
-        })}
+        onClick={() =>
+          openInsert({
+            position: 'after',
+            anchorId: material.id,
+            description: `放在「${isNarrative(material) ? narrativeTitle(material) : material.filename}」之后`,
+          })
+        }
       >
         ＋后
       </button>
     </div>
   )
 
-  return (
-    <div>
-      <div ref={sentinel} style={{ height: 1 }} aria-hidden />
-      <div className={`topbar${stuck ? ' stuck' : ''}`}>
-        <Link to="/" className="back">‹ 全部项目</Link>
-        <span className="bar-title">{project?.name}</span>
-        <span className="spacer" />
-        <button
-          className="quiet"
-          onClick={() => setInsertTarget({ position: 'end', description: '放在项目结尾' })}
-        >
-          ＋ 纯文字讲述
-        </button>
-        <button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>
-          {uploading ? '上传中…' : '导入照片'}
-        </button>
-        <MoreMenu title="这个项目的更多操作">
-          <button onClick={toggleDigest}>{showDigest ? '收起纪要' : '项目纪要'}</button>
-          <div className="sep" />
-          <button onClick={() => { window.location.href = `/api/projects/${projectId}/export/markdown` }}>
-            导出 Markdown
-          </button>
-          <button title="从全部事件重放重建纪要（纠正错误累积时用）" onClick={rebuildDigest}>重建纪要</button>
-          <div className="sep" />
-          <ThemeMenuItem />
-          <div className="sep" />
-          <button className="danger" onClick={removeProject}>删除项目…</button>
-        </MoreMenu>
-      </div>
-      <h1>{project?.name ?? '…'}</h1>
+  const narratedTotal = materials.filter((m) => m.narration_count > 0).length
+  const metaParts = [project?.time_range, project?.location].filter(Boolean)
+  const splitActive = digestPresence.mounted && materials.length > 0
 
-      <div className="seg" style={{ margin: 'var(--sp-3) 0' }}>
-        {([
-          ['all', '全部', materials.length],
-          ['unnarrated', '未讲述', materials.filter((m) => m.narration_count === 0 && !m.skipped).length],
-          ['important', '重要', materials.filter((m) => m.important).length],
-        ] as const).map(([key, label, count]) => (
-          <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
-            {label} {count}
+  return (
+    <div className="page-in screen-stack">
+      <header className="screen-head">
+        <div className="screen-head-copy">
+          <nav aria-label="面包屑" className="crumb-nav">
+            <Link to="/">档案总览</Link>
+            <span aria-hidden="true">/</span>
+            <span>卷宗时间轴</span>
+          </nav>
+          <h1>{project?.name ?? '加载卷宗…'}</h1>
+          <div className="screen-sub project-meta-line">
+            {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
+            {metaParts.length > 0 && materials.length > 0 && <span aria-hidden="true">·</span>}
+            <span className="tabular">
+              {materials.length > 0
+                ? `已讲述 ${narratedTotal} / ${materials.length} 份材料`
+                : '尚未导入照片或口述节点'}
+            </span>
+          </div>
+          {project?.background && <p className="project-bg">{project.background}</p>}
+        </div>
+
+        <div className="head-actions">
+          <button
+            type="button"
+            onClick={() => openInsert({ position: 'end', description: '放在项目结尾' })}
+          >
+            <TextNote />
+            <span>纯文字讲述</span>
           </button>
-        ))}
-      </div>
+          <button
+            type="button"
+            className="primary"
+            disabled={uploading}
+            onClick={() => fileInput.current?.click()}
+          >
+            <UploadPhoto />
+            <span>{uploading ? '上传中…' : '导入照片'}</span>
+          </button>
+          <MoreMenu title="这个卷宗的更多操作">
+            <button type="button" onClick={toggleDigest}>
+              {showDigest ? '收起项目纪要' : '展开项目纪要'}
+            </button>
+            <div className="sep" />
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = `/api/projects/${projectId}/export/markdown`
+              }}
+            >
+              导出 Markdown
+            </button>
+            <button
+              type="button"
+              title="从全部事件重放重建纪要（纠正错误累积时用）"
+              onClick={rebuildDigest}
+            >
+              重建纪要
+            </button>
+            <div className="sep" />
+            <button type="button" className="danger" onClick={removeProject}>
+              删除项目…
+            </button>
+          </MoreMenu>
+        </div>
+      </header>
+
       <input
         ref={fileInput}
         type="file"
@@ -328,160 +445,370 @@ export default function ProjectView() {
         onChange={(event) => upload(event.target.files)}
       />
 
-      {showDigest && (
-        <div className="card panel-in" style={{ marginBottom: 'var(--sp-4)' }}>
-          {digest.length === 0 && <p className="dim">纪要还是空的。开始讲述后会逐渐生成。</p>}
-          {digest.map((entry) => (
-            <div key={entry.id} className="row spread" style={{ margin: 'var(--sp-2) 0', alignItems: 'flex-start' }}>
-              <p className="digest-line">
-                <span className="cat">{entry.category}</span>
-                {entry.content}
-              </p>
-              <span className="row" style={{ gap: 'var(--sp-1)', flexShrink: 0 }}>
-                <button className="icon" title="确认这条理解" onClick={() => sendFeedback(entry, true)}><Check /></button>
-                <button className="icon" title="纠正这条理解" onClick={() => sendFeedback(entry, false)}><Cross /></button>
-              </span>
-            </div>
+      <div className="project-toolbar">
+        <div className="seg" role="tablist" aria-label="材料筛选">
+          {(
+            [
+              ['all', '全部', materials.length],
+              ['unnarrated', '未讲述', materials.filter((m) => m.narration_count === 0 && !m.skipped).length],
+              ['important', '重要', materials.filter((m) => m.important).length],
+            ] as const
+          ).map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filter === key}
+              className={filter === key ? 'active' : ''}
+              onClick={() => setFilter(key)}
+            >
+              <span>{label}</span>
+              <span className="seg-count tabular">{count}</span>
+            </button>
           ))}
         </div>
-      )}
 
-      {filter === 'all' && materials.length > 0 && (
-        <button
-          className="narrative-boundary"
-          onClick={() => setInsertTarget({ position: 'start', description: '放在项目开头' })}
-        >
-          <span>＋</span> 从照片之前讲起
-        </button>
-      )}
-
-      <div className="timeline-blocks">
-        {blocks.map((block) => block.type === 'materials' ? (
-          <section key={block.key}>
-            <div className="date-eyebrow">{block.date}</div>
-            <div className="grid">
-              {block.materials.map((material) => (
-                <div
-                  className={`timeline-card-shell${dropTarget?.anchorId === material.id ? ` drop-${dropTarget.position}` : ''}`}
-                  data-drop-material-id={material.id}
-                  data-drop-layout="grid"
-                  key={material.id}
-                >
-                  <Link to={`/projects/${projectId}/materials/${material.id}`}>
-                    <div className={`thumb ${material.narration_count > 0 ? 'narrated' : ''} ${material.skipped ? 'skipped' : ''}`}>
-                      {material.kind === 'photo' ? (
-                        <img src={`/api/materials/${material.id}/file?size=thumb`} loading="lazy" alt={material.filename} />
-                      ) : (
-                        <div className="txt">{material.preview || material.filename}</div>
-                      )}
-                      {material.narration_count > 0 && <span className="badge">{material.narration_count}</span>}
-                      {material.important && <span className="badge star-badge">★</span>}
-                      {!material.time_reliable && material.kind === 'photo' && <span className="badge uncertain-badge">时间?</span>}
-                    </div>
-                  </Link>
-                  {filter === 'all' && placementButtons(material)}
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : (
-          <article
-            className={`narrative-node-shell${draggingId === block.material.id ? ' dragging' : ''}${dropTarget?.anchorId === block.material.id ? ` drop-${dropTarget.position}` : ''}`}
-            data-drop-material-id={block.material.id}
-            data-drop-layout="narrative"
-            key={block.key}
+        <div className="toolbar-actions">
+          <button
+            type="button"
+            className={showDigest ? 'toggle-btn is-active' : 'toggle-btn'}
+            onClick={toggleDigest}
           >
-            <Link
-              className={`narrative-node ${block.material.narration_count > 0 ? 'narrated' : ''}`}
-              to={`/projects/${projectId}/materials/${block.material.id}`}
-            >
-              <span className="narrative-node-kind">纯文字讲述 · {block.material.filename}</span>
-              <h2>{narrativeTitle(block.material)}</h2>
-              <p>
-                {block.material.preview
-                  ? block.material.preview.slice(0, 180)
-                  : '还没有开始。进入后说下第一句话，AI 会直接回应。'}
-              </p>
-              <span className="narrative-node-state">
-                {block.material.narration_count > 0 ? `${block.material.narration_count} 段讲述` : '等待第一段讲述'}
-              </span>
-            </Link>
-            {filter === 'all' && (
-              <div className="narrative-node-actions">
-                {placementButtons(block.material)}
-                <span className="spacer" />
-                <button
-                  className="quiet narrative-drag-handle"
-                  title="按住并拖到任意材料前后"
-                  aria-label={`拖动「${narrativeTitle(block.material)}」调整位置`}
-                  onPointerDown={(event) => startDragging(event, block.material)}
-                  onPointerMove={updateDragging}
-                  onPointerUp={finishDragging}
-                  onPointerCancel={cancelDragging}
-                >
-                  <span aria-hidden>⠿</span> 拖动
-                </button>
-                <button
-                  className="quiet"
-                  disabled={materials[0]?.id === block.material.id}
-                  onClick={() => moveNarrative(block.material, -1)}
-                >
-                  上移
-                </button>
-                <button
-                  className="quiet"
-                  disabled={materials[materials.length - 1]?.id === block.material.id}
-                  onClick={() => moveNarrative(block.material, 1)}
-                >
-                  下移
-                </button>
-              </div>
-            )}
-          </article>
-        ))}
+            <SidebarPanel />
+            <span>项目纪要</span>
+            <span className="seg-count tabular">{digest.length}</span>
+          </button>
+          <button
+            type="button"
+            className="quiet desktop-only"
+            onClick={() => {
+              window.location.href = `/api/projects/${projectId}/export/markdown`
+            }}
+          >
+            导出 Markdown
+          </button>
+        </div>
       </div>
 
-      {filter === 'all' && materials.length > 0 && (
-        <button
-          className="narrative-boundary end-boundary"
-          onClick={() => setInsertTarget({ position: 'end', description: '放在项目结尾' })}
-        >
-          <span>＋</span> 在结尾补一段讲述
-        </button>
-      )}
-
-      {materials.length === 0 && (
-        <div className="empty-project">
-          <p className="empty-prose">故事可以从照片开始，也可以先从一段话开始。</p>
-          <div className="row wrap" style={{ justifyContent: 'center' }}>
-            <button className="primary" onClick={() => fileInput.current?.click()}>导入照片</button>
-            <button onClick={() => setInsertTarget({ position: 'start', description: '作为项目的第一段' })}>
-              开始纯文字讲述
+      {materials.length === 0 ? (
+        <section className="empty-project panel-in">
+          <h2>开始归档这册卷宗</h2>
+          <p className="empty-prose">
+            故事可以从一批照片开始，也可以先从一段没有图片的纯文字讲述起头。
+          </p>
+          <div className="row wrap">
+            <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
+              <UploadPhoto />
+              <span>导入照片</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openInsert({ position: 'start', description: '作为项目的第一段' })}
+            >
+              <TextNote />
+              <span>开始纯文字讲述</span>
             </button>
           </div>
+        </section>
+      ) : (
+        <div className={`project-workspace${splitActive ? ' has-rail' : ''}`}>
+          <div className="workspace-main">
+            {filter === 'all' && (
+              <button
+                type="button"
+                className="narrative-boundary"
+                onClick={() => openInsert({ position: 'start', description: '放在项目开头' })}
+              >
+                <span>＋</span> 从照片之前讲起
+              </button>
+            )}
+
+            <div className="chronicle-blocks" ref={flipRef}>
+              {blocks.map((block) =>
+                block.type === 'materials' ? (
+                  <section key={block.key} className="date-group">
+                    <div className="date-head">
+                      <h2 className="date-heading tabular">{block.date}</h2>
+                      <span className="muted-text tabular">{block.materials.length} 份</span>
+                    </div>
+                    <div className="contact-grid">
+                      {block.materials.map((material) => {
+                        const freshIdx = freshMaterialIds[material.id]
+                        const isFresh = freshIdx !== undefined
+                        const clock = material.taken_at?.slice(11, 16)
+                        return (
+                          <div
+                            className={`contact-plate${isFresh ? ' is-fresh-tile' : ''}${dropTarget?.anchorId === material.id ? ` drop-${dropTarget.position}` : ''}`}
+                            style={
+                              isFresh
+                                ? ({ '--stagger': Math.min(freshIdx, 6) } as React.CSSProperties)
+                                : undefined
+                            }
+                            data-drop-material-id={material.id}
+                            data-drop-layout="grid"
+                            data-flip-id={material.id}
+                            key={material.id}
+                          >
+                            <Link
+                              to={`/projects/${projectId}/materials/${material.id}`}
+                              className="plate-link"
+                            >
+                              <div
+                                className={`thumb${material.narration_count > 0 ? ' narrated' : ''}${material.skipped ? ' skipped' : ''}`}
+                              >
+                                {material.kind === 'photo' ? (
+                                  <img
+                                    src={`/api/materials/${material.id}/file?size=thumb`}
+                                    loading="lazy"
+                                    alt={material.filename}
+                                  />
+                                ) : (
+                                  <div className="txt">{material.preview || material.filename}</div>
+                                )}
+                                {material.narration_count > 0 && (
+                                  <span className="badge count-badge tabular">
+                                    {material.narration_count}
+                                  </span>
+                                )}
+                                {material.important && (
+                                  <span className="badge star-badge" aria-label="重要">
+                                    <Star filled size={12} />
+                                  </span>
+                                )}
+                                {!material.time_reliable && material.kind === 'photo' && (
+                                  <span className="badge uncertain-badge">时间待核</span>
+                                )}
+                              </div>
+                            </Link>
+                            <div className="plate-foot">
+                              <span className="plate-caption tabular" title={material.filename}>
+                                {material.note || clock || material.filename}
+                              </span>
+                              {filter === 'all' && placementButtons(material)}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+                ) : (
+                  <article
+                    className={`narrative-card-shell${draggingId === block.material.id ? ' dragging' : ''}${dropTarget?.anchorId === block.material.id ? ` drop-${dropTarget.position}` : ''}`}
+                    data-drop-material-id={block.material.id}
+                    data-drop-layout="narrative"
+                    data-flip-id={block.material.id}
+                    key={block.key}
+                  >
+                    <Link
+                      className={`narrative-card${block.material.narration_count > 0 ? ' narrated' : ''}`}
+                      to={`/projects/${projectId}/materials/${block.material.id}`}
+                    >
+                      <div className="narrative-card-top">
+                        <span className="narrative-card-kind">
+                          纯文字讲述 · {block.material.filename}
+                        </span>
+                        <span className="narrative-card-state tabular">
+                          {block.material.narration_count > 0
+                            ? `${block.material.narration_count} 段讲述`
+                            : '等待首段讲述'}
+                        </span>
+                      </div>
+                      <h3>{narrativeTitle(block.material)}</h3>
+                      <p>
+                        {block.material.preview
+                          ? block.material.preview.slice(0, 180)
+                          : '还没有开始。进入后写下第一句话，潮痕会直接回应。'}
+                      </p>
+                    </Link>
+                    {filter === 'all' && (
+                      <div className="narrative-card-actions">
+                        {placementButtons(block.material)}
+                        <span className="spacer" />
+                        <button
+                          type="button"
+                          className="quiet narrative-drag-handle"
+                          title="按住并拖到任意材料前后"
+                          aria-label={`拖动「${narrativeTitle(block.material)}」调整位置`}
+                          onPointerDown={(event) => startDragging(event, block.material)}
+                          onPointerMove={updateDragging}
+                          onPointerUp={finishDragging}
+                          onPointerCancel={cancelDragging}
+                        >
+                          <Grip />
+                          <span>拖动</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="quiet"
+                          disabled={materials[0]?.id === block.material.id}
+                          onClick={() => moveNarrative(block.material, -1)}
+                        >
+                          上移
+                        </button>
+                        <button
+                          type="button"
+                          className="quiet"
+                          disabled={materials[materials.length - 1]?.id === block.material.id}
+                          onClick={() => moveNarrative(block.material, 1)}
+                        >
+                          下移
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ),
+              )}
+            </div>
+
+            {filter !== 'all' && visible.length === 0 && (
+              <p className="empty-prose panel-in">
+                {filter === 'important' ? '还没有标记为重要的材料。' : '全部材料都已经讲述过了。'}
+              </p>
+            )}
+
+            {filter === 'all' && (
+              <button
+                type="button"
+                className="narrative-boundary end-boundary"
+                onClick={() => openInsert({ position: 'end', description: '放在项目结尾' })}
+              >
+                <span>＋</span> 在结尾补一段讲述
+              </button>
+            )}
+          </div>
+
+          {splitActive && (
+            <aside
+              className="digest-rail"
+              data-phase={digestPresence.phase}
+              aria-label="项目纪要"
+            >
+              <div className="digest-panel">
+                <div className="digest-head">
+                  <div className="row" style={{ gap: '8px' }}>
+                    <h2>项目纪要</h2>
+                    <span className="pill pill-neutral tabular">{digest.length}</span>
+                  </div>
+                  <div className="row" style={{ gap: '4px' }}>
+                    <button
+                      type="button"
+                      className="quiet small-btn"
+                      onClick={rebuildDigest}
+                      title="从全部事件重放重建纪要"
+                    >
+                      重建
+                    </button>
+                    <button
+                      type="button"
+                      className="quiet small-btn"
+                      onClick={() => setShowDigest(false)}
+                    >
+                      收起
+                    </button>
+                  </div>
+                </div>
+
+                {digest.length === 0 ? (
+                  <p className="digest-empty">
+                    纪要还是空的。进入任意照片或纯文字节点开始讲述后，时间线、人物与事实会自动汇入这里。
+                  </p>
+                ) : (
+                  <ul className="digest-list">
+                    {digest.map((entry) => {
+                      const catLabel = DIGEST_CATEGORY_LABEL[entry.category] ?? entry.category
+                      const isConfirmed = !!confirmedIds[entry.id]
+                      const isPending = !!pendingCorrectionIds[entry.id]
+                      return (
+                        <li
+                          key={entry.id}
+                          className={`digest-row${isPending ? ' is-pending' : ''}`}
+                        >
+                          <div className="digest-row-main">
+                            <span className={`cat-pill cat-${entry.category}`}>{catLabel}</span>
+                            <p className="digest-line">{entry.content}</p>
+                          </div>
+                          <div className="digest-actions">
+                            {isPending ? (
+                              <span className="digest-state">更新中…</span>
+                            ) : isConfirmed ? (
+                              <span className="digest-state ok panel-in">已确认</span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="icon tiny-icon"
+                                  title="确认这条理解"
+                                  aria-label="确认这条理解"
+                                  onClick={() => sendFeedback(entry, true)}
+                                >
+                                  <Check />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon tiny-icon"
+                                  title="纠正这条理解"
+                                  aria-label="纠正这条理解"
+                                  onClick={() => sendFeedback(entry, false)}
+                                >
+                                  <Cross />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </aside>
+          )}
         </div>
       )}
 
-      {insertTarget && (
+      {pickerPresence.mounted && shownInsertTarget && (
         <div
           className="narrative-picker-layer"
+          data-phase={pickerPresence.phase}
           role="presentation"
-          onMouseDown={(event) => {
+          onPointerDown={(event) => {
             if (event.currentTarget === event.target && !creatingNarrative) setInsertTarget(null)
           }}
         >
-          <section className="narrative-picker" role="dialog" aria-modal="true" aria-labelledby="narrative-picker-title">
+          <section
+            className="narrative-picker"
+            data-phase={pickerPresence.phase}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="narrative-picker-title"
+          >
             <div className="row spread">
               <div>
-                <div className="form-label">{insertTarget.description}</div>
+                <div className="picker-meta">{shownInsertTarget.description}</div>
                 <h2 id="narrative-picker-title">这段想从哪里讲起？</h2>
               </div>
-              <button className="icon" title="关闭" disabled={creatingNarrative} onClick={() => setInsertTarget(null)}>×</button>
+              <button
+                type="button"
+                className="icon"
+                title="关闭"
+                aria-label="关闭"
+                disabled={creatingNarrative}
+                onClick={() => setInsertTarget(null)}
+              >
+                <Cross />
+              </button>
             </div>
-            <p className="dim">这里只选择一个起点，不需要预先写正文。创建后，你的第一句话会直接发给 AI。</p>
+            <p className="muted-text">
+              这里只选择一个起点，不需要预先写正文。创建后，你的第一句话会直接发给潮痕。
+            </p>
             <div className="narrative-prompt-list">
               {NARRATIVE_PROMPTS.map((prompt) => (
-                <button key={prompt.kind} disabled={creatingNarrative} onClick={() => createNarrative(prompt.kind)}>
+                <button
+                  key={prompt.kind}
+                  type="button"
+                  disabled={creatingNarrative}
+                  onClick={() => createNarrative(prompt.kind)}
+                >
                   <strong>{prompt.label}</strong>
                   <span>{prompt.description}</span>
                 </button>
@@ -495,7 +822,7 @@ export default function ProjectView() {
         <div
           className="narrative-drag-ghost"
           style={{ transform: `translate3d(${dragPoint.x + 14}px, ${dragPoint.y + 14}px, 0)` }}
-          aria-hidden
+          aria-hidden="true"
         >
           {narrativeTitle(materials.find((material) => material.id === draggingId)!)}
         </div>

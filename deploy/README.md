@@ -1,6 +1,6 @@
 # 部署
 
-潮痕的部署由两台机器组成：NAS 跑应用本体，一台 Windows 机器把 Claude Code CLI 的推理能力借给 NAS（因为 NAS 所在网络无法直连 Anthropic）。
+潮痕的部署由两台机器组成：NAS 跑应用本体，一台 Windows 机器把 Antigravity CLI（`agy`）的推理能力借给 NAS（因为 NAS 所在网络无法直连 Antigravity）。
 
 ```
                  家庭局域网 / Tailscale
@@ -16,10 +16,10 @@
                                           (127.0.0.1:18080)
                                                    |
                                                    v
-                                         claude CLI（订阅额度）
+                                         agy CLI（全量 AGY 模型，订阅额度）
                                                    |
                                                    v
-                                              Anthropic
+                                              Antigravity
 ```
 
 ## 目录

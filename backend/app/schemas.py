@@ -135,7 +135,8 @@ class LoginIn(BaseModel):
     password: str
 
 
-class EngineIn(BaseModel):
-    """桥接引擎热切换（claude | codex；空 = 跟随桥接主机默认）。"""
+class ModelsIn(BaseModel):
+    """AGY 模型热切换（空串 = 跟随服务端默认配置）。"""
 
-    engine: str = ""
+    response_model: str = ""
+    digest_model: str = ""

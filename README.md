@@ -82,7 +82,7 @@ Tideline 想把这种过程带到照片里。它更像一艘很小的打捞船�
 | 后端 | Python 3.11+ / FastAPI / SQLAlchemy，uv 管理依赖 |
 | 前端 | React / Vite / TypeScript |
 | 数据库 | SQLite |
-| AI | Claude（provider 抽象：API / 本机 CLI / 远端桥接可切换，见下） |
+| AI | Antigravity CLI（`agy`，全量 AGY 模型热切换；本机 CLI / 远端桥接可切换） |
 | 部署 | 威联通 NAS（Docker Compose），Web 仅局域网；推理经桥接链路出网 |
 | 备份 | restic 加密增量备份至 Cloudflare R2（3-2-1 策略，见 deploy/nas/） |
 
@@ -147,11 +147,10 @@ docker compose up -d --build
 
 | 模式 | 说明 |
 |---|---|
-| `api` | 直连 Anthropic API（`TIDELINE_ANTHROPIC_API_KEY`） |
-| `claude_cli` | 本机/容器内 Claude Code CLI，走订阅额度 |
-| `bridge` | 部署机无法直连模型厂商时，经 HTTPS 隧道把推理转发给远端桥接主机（同仓库的 `app/bridge_server.py` 入口点；协议定义在 `app/services/bridge.py`，部署见 [deploy/bridge-host/](deploy/bridge-host/)，决策依据见决策记录第 14/15 条）。桥接主机支持双引擎——claude（Claude 订阅，主通道）与 codex（ChatGPT 订阅，备用/对照），应用内「服务状态」页可查看各链路状态并热切换 |
-| `echo` | 无任何凭证时的本地开发占位回应 |
-| `auto`（默认） | 有 API key 走 api；本机有 CLI 走 claude_cli；否则 echo |
+| `agy` | 本机 Antigravity CLI（`agy`），走订阅额度，全量接入 AGY 模型 |
+| `bridge` | 部署机无法直连模型厂商时，经 HTTPS 隧道把推理转发给远端桥接主机（同仓库的 `app/bridge_server.py` 入口点；协议定义在 `app/services/bridge.py`，v3，部署见 [deploy/bridge-host/](deploy/bridge-host/)，决策依据见决策记录第 14/17 条）。桥接主机运行 `agy` CLI，应用内「服务状态」页可查看运行时状态并热切换全量 AGY 模型（回应模型 / 纪要模型独立选择） |
+| `echo` | 无任何可用 CLI 时的本地开发占位回应 |
+| `auto`（默认） | 本机检测到 `agy` CLI 走 `agy`；否则 `echo` |
 
 ## 文档
 

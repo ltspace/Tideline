@@ -11,21 +11,9 @@ RUN npm run build
 
 FROM python:3.11-slim
 ARG PYPI_INDEX=https://pypi.org/simple
-ARG NPM_REGISTRY=https://registry.npmjs.org
-# 装 Claude Code CLI 作为 AI 后端（走订阅 OAuth token，见 .env 的 CLAUDE_CODE_OAUTH_TOKEN）
-ARG INSTALL_CLAUDE_CLI=false
 ENV UV_DEFAULT_INDEX=$PYPI_INDEX
 WORKDIR /srv/backend
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-# node 运行时从官方 node 镜像拷贝（与 slim 同为 glibc，可直接复用）
-COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
-      ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
-      npm config set registry $NPM_REGISTRY && \
-      npm install -g @anthropic-ai/claude-code && \
-      claude --version; \
-    fi
 COPY backend/pyproject.toml backend/uv.lock* ./
 RUN uv sync --frozen --no-dev || uv sync --no-dev
 COPY backend/app ./app

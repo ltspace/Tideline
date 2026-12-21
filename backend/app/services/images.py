@@ -44,17 +44,21 @@ def encode_for_vision(src: Path, max_px: int) -> tuple[str, str]:
     return "image/jpeg", base64.standard_b64encode(buf.getvalue()).decode()
 
 
-def downsample_to_temp(src: Path, max_px: int) -> Path:
-    """降采样到临时文件（Claude CLI 模式下让模型 Read 查看），调用方负责删除。"""
-    import tempfile
-
-    fd, name = tempfile.mkstemp(suffix=".jpg", prefix="tideline-vision-")
-    import os
-
-    os.close(fd)
-    dst = Path(name)
+def downsample_to_path(src: Path, dst: Path, max_px: int) -> Path:
+    """降采样并写入指定路径（AGY CLI 模式下供 read_file 查看）。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
         im = ImageOps.exif_transpose(im)
         im.thumbnail((max_px, max_px))
         im.convert("RGB").save(dst, "JPEG", quality=85)
     return dst
+
+
+def downsample_to_temp(src: Path, max_px: int) -> Path:
+    """降采样到临时文件，调用方负责删除。"""
+    import os
+    import tempfile
+
+    fd, name = tempfile.mkstemp(suffix=".jpg", prefix="tideline-vision-")
+    os.close(fd)
+    return downsample_to_path(src, Path(name), max_px)

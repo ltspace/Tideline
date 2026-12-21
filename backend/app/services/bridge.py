@@ -1,4 +1,4 @@
-"""桥接协议 v1 的唯一定义处：载荷编解码 + 客户端 Provider。
+"""桥接协议 v3 的唯一定义处：载荷编解码 + 客户端 Provider。
 
 服务端见 app/bridge_server.py；两端共用本模块以保证协议同步（避免散落两处各自维护）。
 """
@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 from typing import Iterator
 
-from .ai import DigestDelta, ResponseContext
 from ..config import settings
+from .ai import DigestDelta, ResponseContext
 
-# v2：payload 可带可选 engine 字段（claude|codex）选择桥接主机上的 CLI 引擎；
-# /health 带有效 token 时返回引擎详情。均为增量变更，v1 服务端会忽略 engine（静默走默认引擎）
-PROTOCOL_VERSION = 2
+# v3：全面切换至 Antigravity CLI（agy）；
+# /respond 与 /digest 支持可选 response_model / digest_model 字段，
+# /health 带有效 token 时返回 agy 运行时详情与完整模型目录（并兼容旧版 engines 字段）。
+PROTOCOL_VERSION = 3
 TOKEN_HEADER = "X-Bridge-Token"
 
 
@@ -52,9 +53,9 @@ def payload_to_context(body: dict, photo_path: Path | None) -> ResponseContext:
 
 
 class BridgeProvider:
-    """把推理请求转发给远端桥接服务（bridge_server.py），由对端的 Claude Code CLI 执行。
+    """把推理请求转发给远端桥接服务（bridge_server.py），由对端的 Antigravity CLI（agy）执行。
 
-    适用场景：部署机（如国内家宽上的 NAS）无法直连 Anthropic，而另一台机器可以。
+    适用场景：部署机（如国内家宽上的 NAS）无法直连 Antigravity，而另一台机器可以。
     """
 
     def __init__(self) -> None:
@@ -63,19 +64,16 @@ class BridgeProvider:
         self._base = settings.bridge_url.rstrip("/")
         self._headers = {TOKEN_HEADER: settings.bridge_token}
 
-    @staticmethod
-    def _engine() -> str:
-        """当前引擎选择：应用内热切换（AppSetting），空 = 跟随桥接主机默认。"""
-        from .appsettings import KEY_BRIDGE_ENGINE, get_app_setting
-
-        return get_app_setting(KEY_BRIDGE_ENGINE, "")
-
     def stream_response(self, ctx: ResponseContext) -> Iterator[str]:
         import httpx
 
+        from .appsettings import KEY_RESPONSE_MODEL, get_app_setting
+
         payload = context_to_payload(ctx, settings.vision_max_px)
-        if self._engine():
-            payload["engine"] = self._engine()
+        resp_model = get_app_setting(KEY_RESPONSE_MODEL, "").strip()
+        if resp_model:
+            payload["response_model"] = resp_model
+
         with httpx.Client(timeout=httpx.Timeout(300, connect=30)) as client:
             with client.stream(
                 "POST", f"{self._base}/respond", json=payload, headers=self._headers
@@ -95,13 +93,17 @@ class BridgeProvider:
     ) -> DigestDelta:
         import httpx
 
-        body = {
+        from .appsettings import KEY_DIGEST_MODEL, get_app_setting
+
+        body: dict = {
             "project_name": project_name,
             "new_events": new_events,
             "existing_entries": existing_entries,
         }
-        if self._engine():
-            body["engine"] = self._engine()
+        dig_model = get_app_setting(KEY_DIGEST_MODEL, "").strip()
+        if dig_model:
+            body["digest_model"] = dig_model
+
         r = httpx.post(
             f"{self._base}/digest",
             json=body,
@@ -116,12 +118,8 @@ class BridgeProvider:
         )
 
 
-def fetch_bridge_status() -> dict:
-    """探测桥接链路：/health 带 token（换取引擎详情），量往返延迟。
-
-    返回 {reachable, latency_ms?, protocol?, default_engine?, engines?, error?}，
-    给状态控制台（/api/system/status）用；bridge 未配置时 configured=False。
-    """
+def fetch_bridge_status(refresh: bool = False) -> dict:
+    """探测桥接链路：/health 带 token（换取 AGY 运行时详情与模型目录），量往返延迟。"""
     if not settings.bridge_url:
         return {"configured": False, "reachable": False}
     import time
@@ -129,12 +127,14 @@ def fetch_bridge_status() -> dict:
     import httpx
 
     base = settings.bridge_url.rstrip("/")
+    params = {"refresh": "1"} if refresh else None
     started = time.monotonic()
     try:
         r = httpx.get(
             f"{base}/health",
+            params=params,
             headers={TOKEN_HEADER: settings.bridge_token},
-            timeout=httpx.Timeout(20, connect=10),
+            timeout=httpx.Timeout(25, connect=10),
         )
         r.raise_for_status()
         data = r.json()
@@ -150,6 +150,5 @@ def fetch_bridge_status() -> dict:
         "reachable": bool(data.get("ok")),
         "latency_ms": round((time.monotonic() - started) * 1000),
         "protocol": data.get("protocol"),
-        "default_engine": data.get("default_engine"),
-        "engines": data.get("engines"),
+        "agy": data.get("agy"),
     }
